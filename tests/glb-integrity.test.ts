@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ALL_COMPONENTS } from '../src/content/registry.js';
 import { F22_BUILT_PARTS } from '../src/scene/f22Geometry.js';
+import { CONSTANTS_REGISTRY as R } from '../src/sim/config/registry.js';
 
 const EXPECTED_GLB_PARTS = [
   'aft-fuselage',
@@ -44,9 +45,9 @@ interface GltfJson {
   nodes?: Array<{ name?: string; mesh?: number }>;
   meshes?: Array<{
     name?: string;
-    primitives?: Array<{ attributes?: { POSITION?: number } }>;
+    primitives?: Array<{ attributes?: { POSITION?: number }; indices?: number }>;
   }>;
-  accessors?: Array<{ min?: number[]; max?: number[] }>;
+  accessors?: Array<{ count?: number; min?: number[]; max?: number[] }>;
 }
 
 function readGlbJson(): GltfJson {
@@ -137,6 +138,51 @@ describe('v1.1 NLM CC-BY 4.0 GLB Integrity, Part Mapping & Envelope Re-Baseline'
       expect(lAcc.max![0]!, `${leftId} crosses centerline into ${rightId}`).toBeLessThanOrEqual(
         rAcc.min![0]! + 0.02
       );
+    }
+  });
+
+  it('verifies landing-gear GLB nodes are intact (>1,000 tris each) with APPROXIMATE tyre diameters in 0.5-1.2 m sanity bounds', () => {
+    const gltf = readGlbJson();
+    const nodes = gltf.nodes ?? [];
+    const meshes = gltf.meshes ?? [];
+    const accessors = gltf.accessors ?? [];
+    const byName = new Map(nodes.map((n) => [n.name, n]));
+
+    const gearChecks: Array<{ id: string; tyreDiamM: number; minTris: number }> = [
+      { id: 'nose-landing-gear', tyreDiamM: R.F22_NOSE_TYRE_DIAMETER_M.value, minTris: 1000 },
+      { id: 'main-landing-gear-left', tyreDiamM: R.F22_MAIN_TYRE_DIAMETER_M.value, minTris: 1000 },
+      { id: 'main-landing-gear-right', tyreDiamM: R.F22_MAIN_TYRE_DIAMETER_M.value, minTris: 1000 },
+    ];
+
+    for (const g of gearChecks) {
+      const node = byName.get(g.id);
+      expect(node, `Missing GLB gear node "${g.id}"`).toBeDefined();
+      const prims = meshes[node!.mesh!]?.primitives ?? [];
+      let triCount = 0;
+      let minY = Infinity,
+        maxY = -Infinity,
+        minZ = Infinity,
+        maxZ = -Infinity;
+      for (const p of prims) {
+        if (typeof p.indices === 'number') {
+          triCount += (accessors[p.indices]?.count ?? 0) / 3;
+        }
+        const posIdx = p.attributes?.POSITION;
+        if (typeof posIdx === 'number') {
+          const acc = accessors[posIdx]!;
+          minY = Math.min(minY, acc.min![1]!);
+          maxY = Math.max(maxY, acc.max![1]!);
+          minZ = Math.min(minZ, acc.min![2]!);
+          maxZ = Math.max(maxZ, acc.max![2]!);
+        }
+      }
+      expect(triCount, `${g.id} collapsed (< ${g.minTris} tris)`).toBeGreaterThan(g.minTris);
+      // Sanity bounds (0.5-1.2 m, APPROXIMATE since exact F-22 tyre dimensions are not all public)
+      expect(g.tyreDiamM).toBeGreaterThanOrEqual(0.5);
+      expect(g.tyreDiamM).toBeLessThanOrEqual(1.2);
+      // GLB gear bounding box must comfortably contain the tyre diameter
+      expect(maxY - minY).toBeGreaterThanOrEqual(g.tyreDiamM * 0.95);
+      expect(maxZ - minZ).toBeGreaterThanOrEqual(g.tyreDiamM * 0.95);
     }
   });
 });

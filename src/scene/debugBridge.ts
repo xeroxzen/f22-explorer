@@ -315,5 +315,71 @@ export function installDebugHook(): void {
           : 0;
       return { count: coverages.length, minCoverage, avgCoverage, coverages };
     },
+    getPartWorldBounds(partId: string) {
+      const hb = hitboxes.get(partId);
+      if (!hb || !activeCamera || !activeCanvas) return null;
+      hb.boundsMesh.updateWorldMatrix(true, true);
+      // Compute exact vertex-level world AABB (Box3.setFromObject only transforms the 8 corners
+      // of an unrotated local AABB, adding ~7 cm of empty corner inflation on rotated round tyres).
+      SCRATCH_BOX3.makeEmpty();
+      hb.boundsMesh.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        const pos = mesh.geometry.getAttribute('position');
+        if (!pos) return;
+        for (let i = 0; i < pos.count; i++) {
+          SCRATCH_CORNER.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+          SCRATCH_BOX3.expandByPoint(SCRATCH_CORNER);
+        }
+      });
+      if (SCRATCH_BOX3.isEmpty()) return null;
+
+      let visible = true;
+      let cur: THREE.Object3D | null = hb.boundsMesh;
+      while (cur) {
+        if (!cur.visible) {
+          visible = false;
+          break;
+        }
+        cur = cur.parent;
+      }
+
+      const rect = activeCanvas.getBoundingClientRect();
+      let minSx = Infinity;
+      let maxSx = -Infinity;
+      let minSy = Infinity;
+      let maxSy = -Infinity;
+      const { min, max } = SCRATCH_BOX3;
+      for (let ix = 0; ix < 2; ix++) {
+        for (let iy = 0; iy < 2; iy++) {
+          for (let iz = 0; iz < 2; iz++) {
+            SCRATCH_CORNER.set(
+              ix ? max.x : min.x,
+              iy ? max.y : min.y,
+              iz ? max.z : min.z
+            ).project(activeCamera);
+            const sx = rect.left + ((SCRATCH_CORNER.x + 1) / 2) * rect.width;
+            const sy = rect.top + ((-SCRATCH_CORNER.y + 1) / 2) * rect.height;
+            if (sx < minSx) minSx = sx;
+            if (sx > maxSx) maxSx = sx;
+            if (sy < minSy) minSy = sy;
+            if (sy > maxSy) maxSy = sy;
+          }
+        }
+      }
+      const inViewport =
+        maxSx >= rect.left && minSx <= rect.right && maxSy >= rect.top && minSy <= rect.bottom;
+
+      return {
+        minX: min.x,
+        maxX: max.x,
+        minY: min.y,
+        maxY: max.y,
+        minZ: min.z,
+        maxZ: max.z,
+        visible,
+        inViewport,
+      };
+    },
   };
 }
