@@ -66,25 +66,34 @@ export function App() {
         </div>
 
         {!isPhone && (
-          <nav className="mode-switcher" aria-label="Explorer modes" data-testid="mode-switcher">
-            {MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className={`mode-btn ${activeMode === m.id && modePanelOpen ? 'active' : ''}`}
-                onClick={() => {
-                  if (activeMode === m.id && modePanelOpen) {
-                    setModePanelOpen(false);
-                  } else {
-                    setActiveMode(m.id);
-                  }
-                }}
-                data-testid={`mode-${m.id}`}
-                aria-pressed={activeMode === m.id && modePanelOpen}
-              >
-                {m.label}
-              </button>
-            ))}
+          <nav
+            className="mode-switcher"
+            role="tablist"
+            aria-label="Explorer modes"
+            data-testid="mode-switcher"
+          >
+            {MODES.map((m) => {
+              const isSelected = activeMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  className={`mode-btn ${isSelected ? 'active' : ''}`}
+                  onClick={() => {
+                    if (activeMode === m.id && modePanelOpen) {
+                      setModePanelOpen(false);
+                    } else {
+                      setActiveMode(m.id);
+                    }
+                  }}
+                  data-testid={`mode-${m.id}`}
+                  aria-selected={isSelected}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
           </nav>
         )}
 

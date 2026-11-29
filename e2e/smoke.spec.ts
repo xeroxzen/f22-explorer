@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  assertSingleActiveModeTab,
   savePhaseScreenshot,
   waitForExplorerReady,
 } from './helpers.js';
@@ -31,6 +32,7 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
     }, defaultDesktopTier);
 
     // 0. Landing-gear ground contact & visibility regression check (3/4 view + Side view)
+    await assertSingleActiveModeTab(page, 'explore');
     await expect(page.getByTestId('gear-toggle-btn')).toHaveText(/Gear: Down ▸ Retract/);
     const checkGearBounds = async () =>
       page.evaluate(() => {
@@ -86,6 +88,7 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
     // 1. Open Airflow mode: verify Model Limits panel, live VLM coefficients & 2D charts
     await expect(page.getByTestId('mode-airflow')).toBeVisible();
     await page.getByTestId('mode-airflow').click();
+    await assertSingleActiveModeTab(page, 'airflow');
     await expect(page.getByTestId('mode-panel-airflow')).toBeVisible();
     await expect(page.getByTestId('airflow-limits-panel')).toBeVisible();
     await expect(page.getByTestId('vlm-coeffs-panel')).toBeVisible();
@@ -134,10 +137,12 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
 
     // 5. Post-lift regression sweep across Cockpit, Weapons, and Engines modes (desktop screenshots + invariants)
     await page.getByTestId('mode-cockpit').click();
+    await assertSingleActiveModeTab(page, 'cockpit');
     await page.waitForTimeout(650);
     await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-cockpit.png');
 
     await page.getByTestId('mode-weapons').click();
+    await assertSingleActiveModeTab(page, 'weapons');
     await page.waitForTimeout(750);
     const bayCov = await page.evaluate(() => {
       const dbg = (
@@ -152,6 +157,7 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
     await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-weapons.png');
 
     await page.getByTestId('mode-engines').click();
+    await assertSingleActiveModeTab(page, 'engines');
     await page.evaluate(() => {
       const dbg = (
         window as unknown as {
