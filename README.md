@@ -21,6 +21,7 @@ Much of the F-22 Raptor is classified. Rather than fabricating figures or hiding
 - **`SOURCED`** — Directly traceable to a cited public source (USAF/NAVAIR fact sheets, Pratt & Whitney, Lockheed Martin *Code One* magazine, or public technical references) with URL/locator and access date. Any quoted snippet in content JSON must be marked `verbatim: true` and verified by hand.
 - **`APPROXIMATE`** — Derived from public proportions, thrust classes, or secondary references; displayed with at most 2 significant figures (e.g., `~23,000 lbf (~100 kN)`).
 - **`ASSUMED`** — Educational teaching parameter (e.g., engine start-sequence step timings, first-order spool lag constants, aerodynamic surface animation limits) explicitly documented in [`docs/ASSUMPTIONS.md`](docs/ASSUMPTIONS.md).
+- **`COMPUTED`** — Output of a physics model evaluated on `SOURCED`/`ASSUMED` inputs (e.g., SAE ARP755 Brayton cycle station temperatures/pressures, aerodynamic skin heating, and Vortex Lattice Method lift/induced-drag/moment coefficients).
 - **`NOT_PUBLICLY_DISCLOSED`** — Classified or unpublished areas (radar cross-section, operational tactical symbology, detailed F119 fuel/temperature schedules, seeker performance). Never fabricated.
 
 ### Live Provenance Counts (Auto-Generated)
@@ -30,7 +31,7 @@ Much of the F-22 Raptor is classified. Rather than fabricating figures or hiding
 
 | Dataset | Total | `SOURCED` | `APPROXIMATE` | `ASSUMED` | `COMPUTED` | `NOT_PUBLICLY_DISCLOSED` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Simulation & Model Registry (`src/sim/config/registry.ts`) | **90** | 35 | 10 | 45 | 0 | 0 |
+| Simulation & Model Registry (`src/sim/config/registry.ts`) | **129** | 39 | 33 | 57 | 0 | 0 |
 | Parts — Existence Provenance (`src/content/parts/*.json`) | **71** | 71 | 0 | 0 | 0 | 0 |
 | Parts — Geometry Provenance (`src/content/parts/*.json`) | **71** | 1 | 41 | 29 | 0 | 0 |
 | Component Inspector Specs | **153** | 91 | 10 | 17 | 0 | 35 |
@@ -44,6 +45,25 @@ Much of the F-22 Raptor is classified. Rather than fabricating figures or hiding
 - **Twin F119-PW-100 Start Sequence & Spool Model:** Pure-TypeScript state machine (`Battery → APU → AMAD Motoring → Ignition → Light-Off → Idle`, Engine 1 then Engine 2, with Abort/Shutdown), first-order spool lag, live cockpit Engine MFD + outside HUD, outdoor run-up pad relocation (no afterburner indoors), rectangular-exit translucent AB plumes with discrete fading Mach shock diamonds (visual approximation, not CFD), and procedural Web Audio (muted by default).
 - **Guided Tours & Shareable Deep Links:** 3 skippable, resumable tours (*Anatomy*, *Cockpit*, *Engine Start*) pulling citations directly from the Inspector content registry, plus URL query deep links (`?cam=cockpit&part=...&engine=ab`) that restore steady-state views cleanly.
 - **Accessibility & Performance:** Full keyboard navigation (`Tab`, `Escape`, `ArrowLeft`/`ArrowRight` in tours), visible `:focus-visible` rings, `prefers-reduced-motion` support, adaptive quality tier down-stepping on sustained frame drops, and mobile bottom-sheet layouts.
+
+## Solver validation
+
+The pure-TypeScript Horseshoe-Vortex VLM aerodynamic solver (`src/sim/vlmSolver.ts`, off-main-thread Web Worker, labeled `COMPUTED`) is validated against analytical lifting-line theory, published NASA wind-tunnel/suction-analogy figures, mesh/Fourier convergence checks, an independent discrete-vortex Trefftz-plane cross-check, and symmetry bounds in [`tests/vlm-validation.test.ts`](tests/vlm-validation.test.ts):
+
+| Benchmark Case | Metric | Computed (VLM) | Expected / Published | Status | Source for Expected Value |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| Rectangular wing (`AR = 10`, `α = 5°`, `M = 0`) | Lift slope `C_Lα` | `4.886 /rad` | `~5.03 /rad` (`±5%`) | `2.8%` (PASS) | Glauert (1926) rectangular lifting-line (`2π / (1 + 2(1+τ)/AR)`, `τ ≈ 0.25`); Anderson Fig. 5.20 |
+| Rectangular wing (`AR = 10`, `α = 5°`, `M = 0`) | Trefftz-plane `e` | `0.942` | `~0.93` (graph-read `±0.005`) | PASS (`[0.92, 0.95]`) | Glauert (1926); Anderson *Fundamentals of Aerodynamics* Fig. 5.20 (`e = 1/(1+δ)`) |
+| Tapered wing (`AR = 8`, `λ = 0.4`, `α = 5°`, `M = 0`) | `C_Lα` & Trefftz-plane `e` | `4.791 /rad`, `e = 0.9901` | `4.909 /rad` (`±5%`), `e ∈ [0.97, 1.00]` | `2.4%` (PASS) | Helmbold formula (`2π·AR / (2 + √(4 + AR²))`); Bertin & Cummings 6th ed. Ch. 7; Anderson Fig. 5.20 |
+| Tapered `AR = 8` convergence & Trefftz cross-check | Mesh `32→64`, Fourier `10→20`, Discrete `C_Di` (`ns=72`) | `Δe_mesh = 0.17%`, `Δe_M = 0.02%`, `ΔC_Di = 0.92%` | `< 0.5%`, `< 0.5%`, `< 1.0%` | PASS | Independent 2D discrete-vortex Trefftz-plane downwash sum (`Katz & Plotkin` §12.5) |
+| F-22 GLB-derived planform (`S_ref = 78.04 m²`, `b = 13.56 m`) | Wing planform area & clean `e` (`α = 4°`, `M = 0.3`) | `77.49 m²` (`-0.7%`), `C_L = 0.207`, `e = 0.978` (`32×8` `M20`: `0.991`, `ΔM = 0.39%`) | Area within `±5%` of `78.04 m²`, `e ∈ [0.70, 1.00]` | PASS | USAF F-22 Fact Sheet (`840 ft² = 78.04 m²`, `44.5 ft = 13.56 m`, `AR = 2.36`); inviscid potential-flow `e` |
+| F-22 symmetric flaperons (`+10° / +10°`, `α = 4°`) | Roll `C_l`, `ΔC_L` | `C_l = -2.72e-17`, `ΔC_L = +0.0863` | `\|C_l\| < 1e-6`, `ΔC_L > 0` | PASS | Exact port/starboard geometric symmetry |
+| F-22 antisymmetric ailerons (`L +10° / R -10°`) | `ΔC_L`, Roll `C_l` | `ΔC_L = 1.39e-16`, `C_l = +0.02196` | `\|ΔC_L\| < 1e-4`, `C_l > 0.005` | PASS | Antisymmetric roll convention (left TE down → positive right-wing-down roll) |
+| Sharp-edge delta wing (`AR = 1.0`, `α = 15°`, Polhamus on) | Total lift `C_L` | `0.519` | `~0.54` (graph-read `±0.005`, `±10%` test) | PASS | Polhamus (1966), NASA TN D-3767 Eq. (7) & Figs. 6, 9, 10 ([NTRS `19670003842`](https://ntrs.nasa.gov/api/citations/19670003842/downloads/19670003842.txt), fetched & verified) |
+| Compressibility (`M = 0 → 0.70`, `M = 0.78`) | `C_L(M) / C_L(0)` & transonic freeze | Exact `1 / √(1 - M²)` to `M 0.70`; frozen `> M 0.70` | Valid `M ≤ 0.70` | PASS | Prandtl–Glauert compressibility rule (`β = √(1 - M²)`) |
+| Lamb–Oseen streamlines (`α = 14°`, `z_seed = -10.5 m`) | Peak speed ratio `max \|V\| / V_∞` | `1.071` | `≤ 3.0` | PASS | Lamb–Oseen vortex core regularization (`r_c = 0.08·c`, `ASSUMED`) with surface/domain termination |
+
+*Note on GLB surface fit:* The F-22 VLM wing, stabilator, and vertical-tail planform outlines are derived directly from the NLM GLB meshes (`public/models/f22-raptor-nlm.glb`), achieving a **mean edge residual of `0.024 m`** on the exposed wing and **`0.002 m`** on the stabilator (both `< 0.15 m`), so `ΔCp` renders directly on the actual wing and tail surfaces. Coefficients are normalized strictly by the `SOURCED` USAF `S_ref = 78.04 m²` and `b = 13.56 m` (`AR = 2.36`), while `src/scene/f22Geometry.ts` remains preserved as the parametric reference geometry.
 
 ## Running Locally
 
