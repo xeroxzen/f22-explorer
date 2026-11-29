@@ -937,6 +937,8 @@ function AirflowModeBody() {
   const stickPitch = useExplorerStore((s) => s.stickPitch);
   const stickRoll = useExplorerStore((s) => s.stickRoll);
   const vlmResult = useExplorerStore((s) => s.vlmResult);
+  const vlmFactoring = useExplorerStore((s) => s.vlmFactoring);
+  const isSolving = vlmFactoring || !vlmResult;
 
   const setAeroAlphaDeg = useExplorerStore((s) => s.setAeroAlphaDeg);
   const setAeroBetaDeg = useExplorerStore((s) => s.setAeroBetaDeg);
@@ -1007,7 +1009,19 @@ function AirflowModeBody() {
       <section className="areas-section" data-testid="vlm-coeffs-panel">
         <div className="areas-heading">
           <span>Aero Coefficients</span>
-          <span className="spec-badge badge-computed">COMPUTED</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {isSolving && (
+              <span
+                className="spec-badge badge-assumed"
+                data-testid="vlm-solving-indicator"
+                role="status"
+                aria-live="polite"
+              >
+                Solving…
+              </span>
+            )}
+            <span className="spec-badge badge-computed">COMPUTED</span>
+          </span>
         </div>
         <div className="brayton-grid">
           <div className="brayton-cell">

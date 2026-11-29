@@ -74,6 +74,7 @@ export interface ExplorerState {
   readonly aeroShowStreamlines: boolean;
   readonly aeroShowForces: boolean;
   readonly vlmResult: VlmSolveResult | null;
+  readonly vlmFactoring: boolean;
   readonly xrayMode: boolean;
   readonly clipAxis: ClipAxis;
   readonly clipPosition: number;
@@ -138,6 +139,7 @@ export interface ExplorerState {
   setAeroShowStreamlines: (enabled: boolean) => void;
   setAeroShowForces: (enabled: boolean) => void;
   setVlmResult: (result: VlmSolveResult | null) => void;
+  setVlmFactoring: (factoring: boolean) => void;
   setXrayMode: (enabled: boolean) => void;
   setClipAxis: (axis: ClipAxis) => void;
   setClipPosition: (pos: number) => void;
@@ -204,6 +206,7 @@ export const useExplorerStore = create<ExplorerState>((set) => ({
   aeroShowStreamlines: true,
   aeroShowForces: true,
   vlmResult: null,
+  vlmFactoring: false,
   xrayMode: false,
   clipAxis: 'none',
   clipPosition: 0,
@@ -309,6 +312,7 @@ export const useExplorerStore = create<ExplorerState>((set) => ({
   setAeroShowStreamlines: (aeroShowStreamlines) => set({ aeroShowStreamlines }),
   setAeroShowForces: (aeroShowForces) => set({ aeroShowForces }),
   setVlmResult: (vlmResult) => set({ vlmResult }),
+  setVlmFactoring: (vlmFactoring) => set({ vlmFactoring }),
   setXrayMode: (xrayMode) => set({ xrayMode }),
   setClipAxis: (clipAxis) => set({ clipAxis, clipPosition: 0 }),
   setClipPosition: (clipPosition) => set({ clipPosition }),

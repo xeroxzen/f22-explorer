@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALL_COMPONENTS } from '../src/content/registry.js';
-import { REGISTRY_ENTRIES } from '../src/sim/config/registry.js';
+import { CONSTANTS_REGISTRY as R, REGISTRY_ENTRIES } from '../src/sim/config/registry.js';
+import { buildF22VlmMesh } from '../src/sim/vlmSolver.js';
 
 const START_MARKER = '<!-- BEGIN GENERATED: LABEL_COUNTS -->';
 const END_MARKER = '<!-- END GENERATED: LABEL_COUNTS -->';
+const VLM_START_MARKER = '<!-- BEGIN GENERATED: VLM_MESH_BREAKDOWN -->';
+const VLM_END_MARKER = '<!-- END GENERATED: VLM_MESH_BREAKDOWN -->';
 
 export function renderReadmeLabelCountsMarkdown(): string {
   const regCounts = { SOURCED: 0, APPROXIMATE: 0, ASSUMED: 0, COMPUTED: 0 };
@@ -67,30 +70,64 @@ export function renderReadmeLabelCountsMarkdown(): string {
   ].join('\n');
 }
 
+export function renderReadmeVlmMeshMarkdown(): string {
+  const mesh = buildF22VlmMesh();
+  const counts = { wing: 0, stab: 0, vtail: 0 };
+  for (const p of mesh.panels) {
+    if (p.surface.startsWith('wing-')) counts.wing++;
+    else if (p.surface.startsWith('stab-')) counts.stab++;
+    else if (p.surface.startsWith('vtail-')) counts.vtail++;
+  }
+  const total = mesh.panels.length;
+  const ws = R.VLM_DEFAULT_WING_SPAN_PANELS.value;
+  const wc = R.VLM_DEFAULT_WING_CHORD_PANELS.value;
+  const ss = R.VLM_DEFAULT_STAB_SPAN_PANELS.value;
+  const sc = R.VLM_DEFAULT_STAB_CHORD_PANELS.value;
+  const vs = R.VLM_DEFAULT_VTAIL_SPAN_PANELS.value;
+  const vc = R.VLM_DEFAULT_VTAIL_CHORD_PANELS.value;
+
+  return [
+    VLM_START_MARKER,
+    '<!-- Auto-generated from src/sim/config/registry.ts and buildF22VlmMesh() via `pnpm docs:readme`. Do not edit by hand. -->',
+    '',
+    '| Surface | Panels per Half (span × chord) | Halves | Total Panels |',
+    '| :--- | :---: | :---: | :---: |',
+    `| Main Wing (incl. carry-through) | \`${ws} × ${wc}\` (${ws * wc}) | 2 | **${counts.wing}** |`,
+    `| Horizontal Stabilators | \`${ss} × ${sc}\` (${ss * sc}) | 2 | **${counts.stab}** |`,
+    `| Canted Vertical Tails | \`${vs} × ${vc}\` (${vs * vc}) | 2 | **${counts.vtail}** |`,
+    `| **Total Default VLM Mesh** | — | — | **${total}** |`,
+    '',
+    VLM_END_MARKER,
+  ].join('\n');
+}
+
+function replaceBlock(doc: string, startMarker: string, endMarker: string, replacement: string): string {
+  const startIdx = doc.indexOf(startMarker);
+  const endIdx = doc.indexOf(endMarker);
+  if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
+    throw new Error(`README.md is missing ${startMarker} / ${endMarker} markers`);
+  }
+  return doc.slice(0, startIdx) + replacement + doc.slice(endIdx + endMarker.length);
+}
+
 function main() {
   const checkOnly = process.argv.includes('--check');
   const readmePath = path.resolve(process.cwd(), 'README.md');
   const current = fs.readFileSync(readmePath, 'utf8');
-  const startIdx = current.indexOf(START_MARKER);
-  const endIdx = current.indexOf(END_MARKER);
-  if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
-    throw new Error('README.md is missing BEGIN/END GENERATED: LABEL_COUNTS markers');
-  }
-  const generated = renderReadmeLabelCountsMarkdown();
-  const next =
-    current.slice(0, startIdx) + generated + current.slice(endIdx + END_MARKER.length);
+  let next = replaceBlock(current, START_MARKER, END_MARKER, renderReadmeLabelCountsMarkdown());
+  next = replaceBlock(next, VLM_START_MARKER, VLM_END_MARKER, renderReadmeVlmMeshMarkdown());
 
   if (checkOnly) {
     if (next !== current) {
-      console.error('README.md label counts are out of sync! Run `pnpm docs:readme`.');
+      console.error('README.md generated sections are out of sync! Run `pnpm docs:readme`.');
       process.exit(1);
     }
-    console.log('README.md label counts are in sync with registry and content JSONs.');
+    console.log('README.md generated sections are in sync with registry and content JSONs.');
     return;
   }
 
   fs.writeFileSync(readmePath, next, 'utf8');
-  console.log('Updated README.md label counts from registry and content JSONs.');
+  console.log('Updated README.md generated sections from registry and content JSONs.');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
