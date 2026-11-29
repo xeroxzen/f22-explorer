@@ -471,9 +471,11 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
 }
 
 /**
- * Supporting landing-gear hardware:
- * - Gear Down: titanium main-gear oleo cylinders bridging GLB trunnions to deployed wheel forks,
- *   plus twin hinged open nose & main gear bay doors.
+ * Supporting landing-gear hardware (APPROXIMATE parametric assemblies matching GLB wheel wells):
+ * - Gear Down: one single coaxial titanium oleo strut + V-shaped scissor torque link per main leg
+ *   connecting the GLB wheel-well attachment directly to the deployed wheel axle (±1.356, -0.865, 2.437),
+ *   plus thin (2.2 cm <= 3 cm) ExtrudeGeometry hinged stealth-serrated bay doors rotating about the
+ *   wheel-well edges (no box geometry).
  * - Gear Up on ground (non-Airflow mode): 3-point hydraulic maintenance jacks supporting the jet.
  */
 function LandingGearSupportDetails({
@@ -485,6 +487,46 @@ function LandingGearSupportDetails({
   const explodeFactor = useExplorerStore((s) => s.explodeFactor);
   const activeMode = useExplorerStore((s) => s.activeMode);
 
+  // Thin (2.2 cm <= 3 cm) parametric hinged gear-door panels sized to GLB wheel-well outlines (APPROXIMATE)
+  const { mainDoorGeo, noseDoorGeo } = useMemo(() => {
+    const thicknessM = 0.022;
+    const mainShape = new THREE.Shape();
+    mainShape.moveTo(-0.66, 0);
+    mainShape.lineTo(0.66, 0);
+    mainShape.lineTo(0.58, -0.68);
+    mainShape.lineTo(-0.58, -0.68);
+    mainShape.closePath();
+    const mGeo = new THREE.ExtrudeGeometry(mainShape, {
+      depth: thicknessM,
+      bevelEnabled: false,
+    });
+    // Align panel thickness along X, length along Z, hanging height along -Y from hinge edge (y = 0)
+    mGeo.rotateY(Math.PI / 2);
+    mGeo.translate(-thicknessM / 2, 0, 0);
+
+    const noseShape = new THREE.Shape();
+    noseShape.moveTo(-0.70, 0);
+    noseShape.lineTo(0.70, 0);
+    noseShape.lineTo(0.64, -0.48);
+    noseShape.lineTo(-0.64, -0.48);
+    noseShape.closePath();
+    const nGeo = new THREE.ExtrudeGeometry(noseShape, {
+      depth: thicknessM,
+      bevelEnabled: false,
+    });
+    nGeo.rotateY(Math.PI / 2);
+    nGeo.translate(-thicknessM / 2, 0, 0);
+
+    return { mainDoorGeo: mGeo, noseDoorGeo: nGeo };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      mainDoorGeo.dispose();
+      noseDoorGeo.dispose();
+    };
+  }, [mainDoorGeo, noseDoorGeo]);
+
   if (explodeFactor > 0.05) return null;
 
   const liftY = R.F22_GROUND_LIFT_Y_M.value;
@@ -495,34 +537,63 @@ function LandingGearSupportDetails({
     <group name="landing-gear-support-details">
       {gearDeployed && (
         <>
-          {/* Main landing-gear titanium oleo struts bridging wheel-well trunnion to deployed axle fork */}
+          {/* Main landing gear: ONE single coaxial oleo strut + scissor torque link per leg + thin hinged door */}
           {([-1, 1] as const).map((side) => (
-            <group key={side} position={[side * (mainPivot[0] + 0.08), 0, mainPivot[2]]}>
-              <mesh position={[0, -0.14, 0]} castShadow>
-                <cylinderGeometry args={[0.055, 0.055, 1.15, 12]} />
-                <meshStandardMaterial
-                  color="#bfc7d1"
-                  metalness={0.82}
-                  roughness={0.26}
-                  clippingPlanes={clippingPlanes as THREE.Plane[]}
-                />
-              </mesh>
-              <mesh position={[0, -0.62, 0]} castShadow>
-                <cylinderGeometry args={[0.04, 0.04, 0.56, 12]} />
-                <meshStandardMaterial
-                  color="#e2e8f0"
-                  metalness={0.94}
-                  roughness={0.12}
-                  clippingPlanes={clippingPlanes as THREE.Plane[]}
-                />
-              </mesh>
-              {/* Open hinged main gear bay door (stealth-grey exterior) */}
-              <mesh
-                position={[side * 0.62, -0.22, 0]}
-                rotation={[0, 0, side * 0.25]}
-                castShadow
-              >
-                <boxGeometry args={[0.04, 0.72, 1.38]} />
+            <group key={side}>
+              {/* Single coaxial oleo strut from wheel-well ceiling (y=+0.42) directly to deployed axle (x=±1.356, y=-0.865) */}
+              <group position={[side * 1.356, 0, mainPivot[2]]}>
+                <mesh position={[0, -0.22, 0]} castShadow>
+                  <cylinderGeometry args={[0.052, 0.044, 1.28, 12]} />
+                  <meshStandardMaterial
+                    color="#bfc7d1"
+                    metalness={0.84}
+                    roughness={0.24}
+                    clippingPlanes={clippingPlanes as THREE.Plane[]}
+                  />
+                </mesh>
+                {/* V-shaped scissor torque link on aft face of oleo strut */}
+                <mesh position={[0, -0.46, 0.085]} rotation={[0.58, 0, 0]} castShadow>
+                  <cylinderGeometry args={[0.016, 0.016, 0.24, 8]} />
+                  <meshStandardMaterial
+                    color="#94a3b8"
+                    metalness={0.82}
+                    roughness={0.28}
+                    clippingPlanes={clippingPlanes as THREE.Plane[]}
+                  />
+                </mesh>
+                <mesh position={[0, -0.64, 0.085]} rotation={[-0.58, 0, 0]} castShadow>
+                  <cylinderGeometry args={[0.016, 0.016, 0.24, 8]} />
+                  <meshStandardMaterial
+                    color="#94a3b8"
+                    metalness={0.82}
+                    roughness={0.28}
+                    clippingPlanes={clippingPlanes as THREE.Plane[]}
+                  />
+                </mesh>
+              </group>
+
+              {/* Thin (2.2 cm) main gear bay door hinged at outer wheel-well edge, hanging roughly vertical */}
+              <group position={[side * 1.68, 0.08, mainPivot[2]]} rotation={[0, 0, side * 0.10]}>
+                <mesh geometry={mainDoorGeo} castShadow receiveShadow>
+                  <meshStandardMaterial
+                    color="#383a3e"
+                    metalness={0.16}
+                    roughness={0.5}
+                    clippingPlanes={clippingPlanes as THREE.Plane[]}
+                  />
+                </mesh>
+              </group>
+            </group>
+          ))}
+
+          {/* Thin (2.2 cm) twin nose gear bay doors hinged at nose wheel-well edges, hanging roughly vertical */}
+          {([-1, 1] as const).map((side) => (
+            <group
+              key={`nose-door-${side}`}
+              position={[side * 0.34, 0.06, -4.18]}
+              rotation={[0, 0, side * 0.08]}
+            >
+              <mesh geometry={noseDoorGeo} castShadow receiveShadow>
                 <meshStandardMaterial
                   color="#383a3e"
                   metalness={0.16}
@@ -531,24 +602,6 @@ function LandingGearSupportDetails({
                 />
               </mesh>
             </group>
-          ))}
-
-          {/* Open twin hinged nose gear bay doors (stealth-grey exterior) */}
-          {([-1, 1] as const).map((side) => (
-            <mesh
-              key={`nose-door-${side}`}
-              position={[side * 0.34, -0.18, -4.18]}
-              rotation={[0, 0, side * 0.14]}
-              castShadow
-            >
-              <boxGeometry args={[0.035, 0.52, 1.44]} />
-              <meshStandardMaterial
-                color="#383a3e"
-                metalness={0.16}
-                roughness={0.5}
-                clippingPlanes={clippingPlanes as THREE.Plane[]}
-              />
-            </mesh>
           ))}
         </>
       )}

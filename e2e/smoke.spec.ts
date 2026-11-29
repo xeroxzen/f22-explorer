@@ -132,8 +132,39 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
     await page.waitForTimeout(350);
     await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-airflow-mach-limit.png');
 
-    // 5. Carry-over regression check: mil plume opacity <= 0.1 across all quality tiers
+    // 5. Post-lift regression sweep across Cockpit, Weapons, and Engines modes (desktop screenshots + invariants)
+    await page.getByTestId('mode-cockpit').click();
+    await page.waitForTimeout(650);
+    await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-cockpit.png');
+
+    await page.getByTestId('mode-weapons').click();
+    await page.waitForTimeout(750);
+    const bayCov = await page.evaluate(() => {
+      const dbg = (
+        window as unknown as {
+          __f22debug: { getLoadedStoresViewportCoverage: () => { minCoverage: number; count: number } };
+        }
+      ).__f22debug;
+      return dbg.getLoadedStoresViewportCoverage();
+    });
+    expect(bayCov.count).toBeGreaterThan(0);
+    expect(bayCov.minCoverage).toBeGreaterThanOrEqual(0.8);
+    await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-weapons.png');
+
     await page.getByTestId('mode-engines').click();
+    await page.evaluate(() => {
+      const dbg = (
+        window as unknown as {
+          __f22debug: { setEnginePreset: (p: string) => void; setCameraPreset: (p: string) => void };
+        }
+      ).__f22debug;
+      dbg.setEnginePreset('ab');
+      dbg.setCameraPreset('rear');
+    });
+    await page.waitForTimeout(650);
+    await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-engines-ab.png');
+
+    // Carry-over regression check: mil plume opacity <= 0.1 across all quality tiers
     await page.evaluate(() => {
       const dbg = (
         window as unknown as {
