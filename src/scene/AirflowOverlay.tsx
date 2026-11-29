@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { CONSTANTS_REGISTRY as R } from '../sim/config/registry.js';
 import { getF22VlmMesh, requestVlmSolve } from '../sim/vlmClient.js';
-import { evaluateVlmVelocity, type VlmControlDeflections } from '../sim/vlmSolver.js';
+import { traceVlmStreamlines, type Vec3, type VlmControlDeflections } from '../sim/vlmSolver.js';
 import { useExplorerStore } from '../store/explorerStore.js';
 
 /**
@@ -116,20 +116,21 @@ export function AirflowOverlay() {
     );
   }, [activeMode, aeroAlphaDeg, aeroBetaDeg, aeroMach, aeroPolhamus, deflections, setVlmResult]);
 
-  // 1. Batched ΔCp panel geometry with diverging blue-white-red vertex colors
-  const cpGeometry = useMemo(() => {
-    if (!vlmResult || !aeroShowCp) return null;
+  // 1. Batched ΔCp panel geometry + subtle ghost wireframe (Reference Planform ghost)
+  const { cpGeometry, cpWireGeometry } = useMemo(() => {
+    if (!vlmResult || !aeroShowCp) return { cpGeometry: null, cpWireGeometry: null };
     const panels = mesh.panels;
     const pos = new Float32Array(panels.length * 6 * 3);
     const col = new Float32Array(panels.length * 6 * 3);
+    const wireVerts: number[] = [];
 
     for (let i = 0; i < panels.length; i++) {
       const p = panels[i]!;
       const [r, g, b] = deltaCpToRgb(vlmResult.panelDeltaCp[i] ?? 0);
-      // Slight normal offset (+0.035 m) so ΔCp skin doesn't z-fight with the GLB wing
-      const ox = p.normal[0] * 0.035;
-      const oy = p.normal[1] * 0.035;
-      const oz = p.normal[2] * 0.035;
+      // Slight normal offset (+0.04 m) so reference planform ghost clears GLB skin cleanly
+      const ox = p.normal[0] * 0.04;
+      const oy = p.normal[1] * 0.04;
+      const oz = p.normal[2] * 0.04;
 
       const verts = [p.p00, p.p10, p.p11, p.p00, p.p11, p.p01];
       const base = i * 18;
@@ -142,16 +143,38 @@ export function AirflowOverlay() {
         col[base + v * 3 + 1] = g;
         col[base + v * 3 + 2] = b;
       }
+
+      // Quad perimeter edges for subtle ghost-grid readability
+      const edges: Array<[Vec3, Vec3]> = [
+        [p.p00, p.p10],
+        [p.p10, p.p11],
+        [p.p11, p.p01],
+        [p.p01, p.p00],
+      ];
+      for (const [e0, e1] of edges) {
+        wireVerts.push(
+          e0[0] + ox, e0[1] + oy, e0[2] + oz,
+          e1[0] + ox, e1[1] + oy, e1[2] + oz
+        );
+      }
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    return geo;
+
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireVerts, 3));
+    return { cpGeometry: geo, cpWireGeometry: wGeo };
   }, [mesh.panels, vlmResult, aeroShowCp]);
 
-  useEffect(() => () => cpGeometry?.dispose(), [cpGeometry]);
+  useEffect(() => {
+    return () => {
+      cpGeometry?.dispose();
+      cpWireGeometry?.dispose();
+    };
+  }, [cpGeometry, cpWireGeometry]);
 
   // 2. Spanwise lift distribution ribbon extruded above the wing quarter-chord
   const { ribbonGeo, ribbonLineGeo } = useMemo(() => {
@@ -202,84 +225,76 @@ export function AirflowOverlay() {
     };
   }, [ribbonGeo, ribbonLineGeo]);
 
-  // 3. Biot-Savart Streamlines & Wingtip Vortex Particles (count scaled by quality tier)
+  // 3. Lamb-Oseen Regularized Streamlines seeded upstream of nose (z = -10.5 m)
   const streamlineData = useMemo(() => {
     if (!vlmResult || !aeroShowStreamlines) return null;
-    const count = qualityTier === 'high' ? 44 : qualityTier === 'med' ? 28 : 16;
-    const steps = qualityTier === 'high' ? 32 : 22;
-    const ds = 0.62;
+    const count = qualityTier === 'high' ? 40 : qualityTier === 'med' ? 26 : 16;
+    const maxSteps = qualityTier === 'high' ? 52 : 36;
+    const ds = 0.52;
     const wingY = R.VLM_WING_Y_M.value;
+    const seedZ = -10.5; // Upstream of nose tip (z = -9.46 m)
+    const alphaRad = (aeroAlphaDeg * Math.PI) / 180;
+    // Aim upstream rake along incoming freestream so traces sweep across the wing plane (z ~ 1.5 m)
+    const rakeY = Math.max(0.25, wingY - Math.sin(alphaRad) * 9.5);
 
-    // Seed points spanning wing + dense clusters around left & right clipped wingtips (|x| ~ 6.4..7.0)
-    const seeds: Array<[number, number, number]> = [];
-    const tipOffsets = [-0.25, 0.0, 0.22, -0.12];
+    const seeds: Vec3[] = [];
+    const tipOffsets = [-0.24, 0.0, 0.24, 0.45];
     for (const side of [-1, 1]) {
       for (let t = 0; t < tipOffsets.length; t++) {
-        seeds.push([side * (6.45 + t * 0.14), wingY + tipOffsets[t]!, -2.5]);
+        seeds.push([
+          side * (6.45 + t * 0.14),
+          Math.max(0.18, rakeY + tipOffsets[t]!),
+          seedZ,
+        ]);
       }
     }
     const remaining = Math.max(4, count - seeds.length);
     for (let i = 0; i < remaining; i++) {
       const frac = remaining > 1 ? i / (remaining - 1) : 0.5;
       const x = -6.2 + frac * 12.4;
-      if (Math.abs(x) < 1.3) continue;
-      seeds.push([x, wingY + 0.08, -4.2]);
+      seeds.push([x, Math.max(0.2, rakeY + 0.18), seedZ]);
     }
 
-    const lines: Float32Array[] = [];
+    const traced = traceVlmStreamlines(
+      mesh,
+      vlmResult.panelGamma,
+      aeroAlphaDeg,
+      aeroBetaDeg,
+      seeds,
+      maxSteps,
+      ds
+    );
+
     const segPositions: number[] = [];
     const segColors: number[] = [];
-
-    for (const seed of seeds) {
-      const pts = new Float32Array(steps * 3);
-      let px = seed[0];
-      let py = seed[1];
-      let pz = seed[2];
-      const isTip = Math.abs(px) > 6.1;
-
-      for (let s = 0; s < steps; s++) {
-        pts[s * 3] = px;
-        pts[s * 3 + 1] = py;
-        pts[s * 3 + 2] = pz;
-
-        // RK2 midpoint advection through Biot-Savart induced velocity + freestream
-        const v1 = evaluateVlmVelocity(mesh, vlmResult.panelGamma, aeroAlphaDeg, aeroBetaDeg, [px, py, pz]);
-        const mid: [number, number, number] = [
-          px + v1[0] * ds * 0.5,
-          py + v1[1] * ds * 0.5,
-          pz + v1[2] * ds * 0.5,
-        ];
-        const v2 = evaluateVlmVelocity(mesh, vlmResult.panelGamma, aeroAlphaDeg, aeroBetaDeg, mid);
-        const nx = px + v2[0] * ds;
-        const ny = py + v2[1] * ds;
-        const nz = pz + v2[2] * ds;
-
-        if (s > 0) {
-          segPositions.push(pts[(s - 1) * 3]!, pts[(s - 1) * 3 + 1]!, pts[(s - 1) * 3 + 2]!, px, py, pz);
-          // Highlight wingtip vortex streamlines in warm cyan-white, inner streamlines in soft sky blue
-          const fade = 1 - s / steps;
-          if (isTip) {
-            segColors.push(0.45, 0.88, 1.0, 0.25 + 0.55 * fade, 0.72 + 0.25 * fade, 1.0);
-          } else {
-            segColors.push(0.22, 0.60, 0.92, 0.15, 0.45 + 0.25 * fade, 0.85);
-          }
+    for (let li = 0; li < traced.lines.length; li++) {
+      const line = traced.lines[li]!;
+      const nPts = Math.floor(line.length / 3);
+      if (nPts < 2) continue;
+      const isTip = Math.abs(seeds[li]![0]) > 6.1;
+      for (let s = 1; s < nPts; s++) {
+        segPositions.push(
+          line[(s - 1) * 3]!, line[(s - 1) * 3 + 1]!, line[(s - 1) * 3 + 2]!,
+          line[s * 3]!, line[s * 3 + 1]!, line[s * 3 + 2]!
+        );
+        const fade = 1 - s / nPts;
+        if (isTip) {
+          segColors.push(0.45, 0.88, 1.0, 0.25 + 0.55 * fade, 0.72 + 0.25 * fade, 1.0);
+        } else {
+          segColors.push(0.22, 0.60, 0.92, 0.15, 0.45 + 0.25 * fade, 0.85);
         }
-        px = nx;
-        py = ny;
-        pz = nz;
       }
-      lines.push(pts);
     }
 
     const segGeo = new THREE.BufferGeometry();
     segGeo.setAttribute('position', new THREE.Float32BufferAttribute(segPositions, 3));
     segGeo.setAttribute('color', new THREE.Float32BufferAttribute(segColors, 3));
 
-    const particlePos = new Float32Array(lines.length * 3);
+    const particlePos = new Float32Array(traced.lines.length * 3);
     const particleGeo = new THREE.BufferGeometry();
     particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
 
-    return { lines, steps, segGeo, particleGeo };
+    return { lines: traced.lines, segGeo, particleGeo };
   }, [mesh, vlmResult, aeroShowStreamlines, aeroAlphaDeg, aeroBetaDeg, qualityTier]);
 
   useEffect(() => {
@@ -292,14 +307,21 @@ export function AirflowOverlay() {
   const phaseRef = useRef(0);
   useFrame((_, delta) => {
     if (!streamlineData) return;
-    phaseRef.current = (phaseRef.current + Math.min(delta, 0.05) * 0.55) % 1;
+    phaseRef.current = (phaseRef.current + Math.min(delta, 0.05) * 0.45) % 1;
     const attr = streamlineData.particleGeo.getAttribute('position') as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
-    const { lines, steps } = streamlineData;
+    const { lines } = streamlineData;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
+      const nPts = Math.floor(line.length / 3);
+      if (nPts < 2) {
+        arr[i * 3] = 0;
+        arr[i * 3 + 1] = -999;
+        arr[i * 3 + 2] = 0;
+        continue;
+      }
       const t = (phaseRef.current + (i * 0.137) % 1) % 1;
-      const fIdx = t * (steps - 2);
+      const fIdx = t * (nPts - 2);
       const i0 = Math.floor(fIdx);
       const frac = fIdx - i0;
       const b0 = i0 * 3;
@@ -320,18 +342,26 @@ export function AirflowOverlay() {
   const pitchLen = Math.abs(vlmResult.cPitch) * 10;
 
   return (
-    <group name="vlm-airflow-overlay" position={[0, -0.82, 0]}>
-      {/* ΔCp Diverging Pressure-Difference Panels */}
+    <group
+      name="vlm-airflow-overlay"
+      position={[0, R.VLM_GLB_FIT_OFFSET_Y_M.value, R.VLM_GLB_FIT_OFFSET_Z_M.value]}
+    >
+      {/* ΔCp Diverging Pressure-Difference Panels (Reference Planform Ghost) */}
       {cpGeometry && (
         <mesh geometry={cpGeometry}>
           <meshBasicMaterial
             vertexColors
             transparent
-            opacity={0.76}
+            opacity={0.56}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
         </mesh>
+      )}
+      {cpWireGeometry && (
+        <lineSegments geometry={cpWireGeometry}>
+          <lineBasicMaterial color="#bae6fd" transparent opacity={0.28} />
+        </lineSegments>
       )}
 
       {/* Spanwise Lift Distribution Ribbon */}

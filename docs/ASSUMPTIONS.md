@@ -16,7 +16,7 @@ Classified specifications (such as exact RCS, avionics internals, and detailed e
 
 ## Constants Registry (Single Source of Truth)
 
-Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (118 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
+Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (124 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
 
 ### Physical & Atmosphere
 
@@ -40,8 +40,12 @@ Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURI
 | `VLM_POLHAMUS_KV_APPROX` | `3.14159265` | `APPROXIMATE` | — | `v1.3-airflow` | Polhamus (NASA TN D-3767, 1966) leading-edge suction analogy vortex-lift factor K_v ≈ π for swept sharp-LE wings |
 | `VLM_QUARTER_CHORD_FRAC` | `0.25` | `SOURCED` | — | `v1.3-airflow` | Katz & Plotkin (2nd ed., 2001, Ch. 12 p. 333): horseshoe bound vortex placed at local 1/4 chord |
 | `VLM_THREE_QUARTER_CHORD_FRAC` | `0.75` | `SOURCED` | — | `v1.3-airflow` | Katz & Plotkin (2nd ed., 2001, Ch. 12 p. 333): collocation (control) point placed at local 3/4 chord |
-| `VLM_STREAMLINE_CORE_RADIUS_M` | `0.16 m` | `HEURISTIC` | — | `v1.3-airflow` | Smoothed Biot-Savart core radius for stable visual streamline particle advection near wingtip vortices |
+| `VLM_STREAMLINE_CORE_RADIUS_M` | `0.08` | `ASSUMED` | — | `v1.3-airflow` | Assumed Lamb-Oseen vortex core radius as fraction of local panel chord (r_c = 0.08 * c_local) for bounded streamline velocities |
+| `VLM_STREAMLINE_SURFACE_CLEARANCE_M` | `0.08 m` | `HEURISTIC` | — | `v1.3-airflow` | Minimum surface proximity distance before terminating an advected streamline |
+| `VLM_STREAMLINE_DOMAIN_Z_MAX_M` | `16 m` | `HEURISTIC` | — | `v1.3-airflow` | Downstream wake domain cutoff station for streamline termination |
+| `VLM_STREAMLINE_DOMAIN_XY_MAX_M` | `12 m` | `HEURISTIC` | — | `v1.3-airflow` | Lateral/vertical domain cutoff for streamline termination |
 | `DEG_TO_RAD` | `0.017453292519943295 rad/deg` | `SOURCED` | — | `v1.3-airflow` | Exact mathematical conversion factor pi / 180 rad per degree |
+| `VLM_TREFFTZ_FOURIER_MODES` | `10` | `HEURISTIC` | — | `v1.3-airflow` | Number of Glauert-Fourier harmonic modes for analytical Trefftz-plane induced-drag integration (below stairstep Nyquist to avoid Gibbs noise; Katz & Plotkin Ch. 8 & 12) |
 
 ### Airframe & Dimensions
 
@@ -81,6 +85,8 @@ Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURI
 | `VLM_VTAIL_TIP_LE_FS_M` | `14.95 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference vertical stabilizer tip leading-edge station (matches f22Geometry.ts) |
 | `VLM_VTAIL_TIP_TE_FS_M` | `16.86 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference vertical stabilizer tip trailing-edge station (matches f22Geometry.ts) |
 | `VLM_WING_Y_M` | `1.9 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference wing mean vertical elevation in f22Geometry.ts coordinates |
+| `VLM_GLB_FIT_OFFSET_Y_M` | `-0.98 m` | `APPROXIMATE` | — | `v1.3-airflow` | Least-squares vertical alignment offset from aero reference planform (f22Geometry.ts) to NLM GLB wing/tail edges (mean edge residual 0.86 m > 0.15 m -> rendered as labelled ghost) |
+| `VLM_GLB_FIT_OFFSET_Z_M` | `1 m` | `APPROXIMATE` | — | `v1.3-airflow` | Least-squares axial alignment offset from aero reference planform (f22Geometry.ts) to NLM GLB wing/tail edges (mean edge residual 0.86 m, max 1.70 m) |
 
 ### Propulsion & Engine Model
 
