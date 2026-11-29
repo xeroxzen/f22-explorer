@@ -116,65 +116,45 @@ export function AirflowOverlay() {
     );
   }, [activeMode, aeroAlphaDeg, aeroBetaDeg, aeroMach, aeroPolhamus, deflections, setVlmResult]);
 
-  // 1. Batched ΔCp panel geometry + subtle ghost wireframe (Reference Planform ghost)
-  const { cpGeometry, cpWireGeometry } = useMemo(() => {
-    if (!vlmResult || !aeroShowCp) return { cpGeometry: null, cpWireGeometry: null };
+  // 1. Batched ΔCp panel geometry directly on exposed GLB wing, stabilator & vertical-tail surfaces
+  const cpGeometry = useMemo(() => {
+    if (!vlmResult || !aeroShowCp) return null;
     const panels = mesh.panels;
-    const pos = new Float32Array(panels.length * 6 * 3);
-    const col = new Float32Array(panels.length * 6 * 3);
-    const wireVerts: number[] = [];
+    const exposedRootX = R.VLM_WING_EXPOSED_ROOT_X_M.value;
+    const posArr: number[] = [];
+    const colArr: number[] = [];
 
     for (let i = 0; i < panels.length; i++) {
       const p = panels[i]!;
+      // Skip hidden fuselage carry-through panels so ΔCp paints only the actual exposed GLB wings/tails
+      if (
+        (p.surface === 'wing-left' || p.surface === 'wing-right') &&
+        Math.abs(p.collocation[0]) < exposedRootX
+      ) {
+        continue;
+      }
       const [r, g, b] = deltaCpToRgb(vlmResult.panelDeltaCp[i] ?? 0);
-      // Slight normal offset (+0.04 m) so reference planform ghost clears GLB skin cleanly
-      const ox = p.normal[0] * 0.04;
-      const oy = p.normal[1] * 0.04;
-      const oz = p.normal[2] * 0.04;
+      // Slight normal offset (+0.03 m) above GLB upper wing/tail skin to prevent z-fighting
+      const ox = p.normal[0] * 0.03;
+      const oy = p.normal[1] * 0.03;
+      const oz = p.normal[2] * 0.03;
 
       const verts = [p.p00, p.p10, p.p11, p.p00, p.p11, p.p01];
-      const base = i * 18;
       for (let v = 0; v < 6; v++) {
         const pt = verts[v]!;
-        pos[base + v * 3] = pt[0] + ox;
-        pos[base + v * 3 + 1] = pt[1] + oy;
-        pos[base + v * 3 + 2] = pt[2] + oz;
-        col[base + v * 3] = r;
-        col[base + v * 3 + 1] = g;
-        col[base + v * 3 + 2] = b;
-      }
-
-      // Quad perimeter edges for subtle ghost-grid readability
-      const edges: Array<[Vec3, Vec3]> = [
-        [p.p00, p.p10],
-        [p.p10, p.p11],
-        [p.p11, p.p01],
-        [p.p01, p.p00],
-      ];
-      for (const [e0, e1] of edges) {
-        wireVerts.push(
-          e0[0] + ox, e0[1] + oy, e0[2] + oz,
-          e1[0] + ox, e1[1] + oy, e1[2] + oz
-        );
+        posArr.push(pt[0] + ox, pt[1] + oy, pt[2] + oz);
+        colArr.push(r, g, b);
       }
     }
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
     geo.computeVertexNormals();
-
-    const wGeo = new THREE.BufferGeometry();
-    wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireVerts, 3));
-    return { cpGeometry: geo, cpWireGeometry: wGeo };
+    return geo;
   }, [mesh.panels, vlmResult, aeroShowCp]);
 
-  useEffect(() => {
-    return () => {
-      cpGeometry?.dispose();
-      cpWireGeometry?.dispose();
-    };
-  }, [cpGeometry, cpWireGeometry]);
+  useEffect(() => () => cpGeometry?.dispose(), [cpGeometry]);
 
   // 2. Spanwise lift distribution ribbon extruded above the wing quarter-chord
   const { ribbonGeo, ribbonLineGeo } = useMemo(() => {
@@ -231,11 +211,11 @@ export function AirflowOverlay() {
     const count = qualityTier === 'high' ? 40 : qualityTier === 'med' ? 26 : 16;
     const maxSteps = qualityTier === 'high' ? 52 : 36;
     const ds = 0.52;
-    const wingY = R.VLM_WING_Y_M.value;
+    const wingY = R.VLM_GLB_WING_STATIONS_LE.value[2]![1];
     const seedZ = -10.5; // Upstream of nose tip (z = -9.46 m)
     const alphaRad = (aeroAlphaDeg * Math.PI) / 180;
-    // Aim upstream rake along incoming freestream so traces sweep across the wing plane (z ~ 1.5 m)
-    const rakeY = Math.max(0.25, wingY - Math.sin(alphaRad) * 9.5);
+    // Aim upstream rake along incoming freestream so traces sweep across the GLB wing plane
+    const rakeY = Math.max(0.22, wingY - Math.sin(alphaRad) * 8.5);
 
     const seeds: Vec3[] = [];
     const tipOffsets = [-0.24, 0.0, 0.24, 0.45];
@@ -342,26 +322,18 @@ export function AirflowOverlay() {
   const pitchLen = Math.abs(vlmResult.cPitch) * 10;
 
   return (
-    <group
-      name="vlm-airflow-overlay"
-      position={[0, R.VLM_GLB_FIT_OFFSET_Y_M.value, R.VLM_GLB_FIT_OFFSET_Z_M.value]}
-    >
-      {/* ΔCp Diverging Pressure-Difference Panels (Reference Planform Ghost) */}
+    <group name="vlm-airflow-overlay">
+      {/* ΔCp Diverging Pressure-Difference Panels directly on GLB wing/tail surfaces */}
       {cpGeometry && (
         <mesh geometry={cpGeometry}>
           <meshBasicMaterial
             vertexColors
             transparent
-            opacity={0.56}
+            opacity={0.78}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
         </mesh>
-      )}
-      {cpWireGeometry && (
-        <lineSegments geometry={cpWireGeometry}>
-          <lineBasicMaterial color="#bae6fd" transparent opacity={0.28} />
-        </lineSegments>
       )}
 
       {/* Spanwise Lift Distribution Ribbon */}

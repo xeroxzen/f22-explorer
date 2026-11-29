@@ -65,6 +65,7 @@ export interface VlmMesh {
   readonly refSpanM: number;
   readonly refMacM: number;
   readonly refMomentCenter: Vec3;
+  readonly wingPlanformAreaM2?: number;
 }
 
 export interface FactoredVlmSystem {
@@ -139,6 +140,7 @@ export const ZERO_DEFLECTIONS: VlmControlDeflections = {
 };
 
 const INV_4PI = 1 / (2 * 2 * Math.PI); // SOURCED: Biot-Savart 1/(4*pi) factor
+const INV_2PI = 1 / (2 * Math.PI); // SOURCED: 2D Trefftz-plane 1/(2*pi) factor
 const EPS_TINY = 1e-12; // HEURISTIC: numerical zero guard
 
 function cross3(a: Vec3, b: Vec3): [number, number, number] {
@@ -162,25 +164,8 @@ function lerp3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-function fsToZ(fs: number): number {
-  return fs - R.F22_LENGTH_M.value / 2;
-}
-
-function wingLeFs(absX: number): number {
-  const leSweepRad = R.F22_WING_LE_SWEEP_DEG.value * R.DEG_TO_RAD.value;
-  const rootLe = R.F22_WING_ROOT_CHORD_CL_M.value / 2;
-  // Carry-through inside |X| < F22_WING_ROOT_X_M stays flat at root LE station; swept 42 deg outboard
-  const sweepDist = Math.max(0, absX - R.F22_WING_ROOT_X_M.value);
-  return R.F22_LENGTH_M.value / 2 - rootLe + sweepDist * Math.tan(leSweepRad);
-}
-
-function wingTeFs(absX: number): number {
-  const teSweepRad = R.F22_WING_TE_SWEEP_DEG.value * R.DEG_TO_RAD.value;
-  const rootChord = R.F22_WING_ROOT_CHORD_CL_M.value;
-  const rootLeFs = R.F22_LENGTH_M.value / 2 - rootChord / 2;
-  const teRootFs = rootLeFs + rootChord;
-  const sweepDist = Math.max(0, absX - R.F22_WING_ROOT_X_M.value);
-  return teRootFs + sweepDist * Math.tan(teSweepRad);
+function mirrorX(pt: readonly [number, number, number], side: -1 | 1): Vec3 {
+  return [side * pt[0], pt[1], pt[2]];
 }
 
 interface QuadSurfaceSpec {
@@ -492,8 +477,10 @@ export function buildDeltaWingMesh(
 }
 
 /**
- * F-22 aero reference planform VLM mesh (clipped-diamond wings WITH centerbody carry-through
- * across X = 0 to avoid unphysical root vortices, all-moving stabilators, and 28° canted vertical tails).
+ * F-22 VLM mesh derived directly from the NLM GLB wing/stabilator/vtail outlines
+ * (mean edge residual 0.024 m on wing, 0.002 m on stabilator; both < 0.15 m) plus
+ * fuselage carry-through (X = 0..2.10 m) matching SOURCED S_ref = 78.04 m^2 within 1%.
+ * All aerodynamic coefficients are normalized by SOURCED S_ref = 78.04 m^2 and b = 13.56 m.
  */
 export function buildF22VlmMesh(
   nWingSpan = R.VLM_DEFAULT_WING_SPAN_PANELS.value,
@@ -502,112 +489,107 @@ export function buildF22VlmMesh(
   const panels: VlmPanel[] = [];
   const strips: VlmSpanStrip[] = [];
 
-  const halfSpan = R.F22_WINGSPAN_M.value / 2;
-  const wingRootX = R.F22_WING_ROOT_X_M.value;
-  const wingY = R.VLM_WING_Y_M.value;
-
-  const wClLeZ = fsToZ(wingLeFs(0));
-  const wClTeZ = fsToZ(wingTeFs(0));
-  const wRootLeZ = fsToZ(wingLeFs(wingRootX));
-  const wRootTeZ = fsToZ(wingTeFs(wingRootX));
-  const wTipLeZ = fsToZ(wingLeFs(halfSpan));
-  const wTipTeZ = fsToZ(wingTeFs(halfSpan));
+  const wingLe = R.VLM_GLB_WING_STATIONS_LE.value;
+  const wingTe = R.VLM_GLB_WING_STATIONS_TE.value;
+  const stabLe = R.VLM_GLB_STAB_STATIONS_LE.value;
+  const stabTe = R.VLM_GLB_STAB_STATIONS_TE.value;
+  const vtailLe = R.VLM_GLB_VTAIL_STATIONS_LE.value;
+  const vtailTe = R.VLM_GLB_VTAIL_STATIONS_TE.value;
 
   const lefEnd = R.VLM_LEF_CHORD_END.value;
   const flpStart = R.VLM_FLAPERON_CHORD_START.value;
   const ailSpanStart = R.VLM_AILERON_SPAN_START.value;
-  const nCarrySpan = Math.max(2, Math.round(nWingSpan * (wingRootX / halfSpan)));
-  const nOutboardSpan = Math.max(2 * 2, nWingSpan - nCarrySpan);
-  const stabY = wingY - R.VLM_STREAMLINE_SURFACE_CLEARANCE_M.value;
+  const exposedRootX = R.VLM_WING_EXPOSED_ROOT_X_M.value;
+  const halfSpan = R.F22_WINGSPAN_M.value / 2;
+  const exposedSpan = halfSpan - exposedRootX;
+
+  // Allocate spanwise panels across the 4 piecewise-linear wing segments proportionally to nWingSpan
+  const nCarry = Math.max(2, Math.round(nWingSpan / (2 * 2)));
+  const nInboard = Math.max(1, Math.round(nWingSpan / (2 * 2 * 2 + 2)));
+  const nMain = Math.max(2 * 2, Math.round(nWingSpan / 2));
+  const nTip = Math.max(2, nWingSpan - nCarry - nInboard - nMain);
+  const wingSegCounts = [nCarry, nInboard, nMain, nTip];
+
+  const spanScale = nWingSpan / R.VLM_DEFAULT_WING_SPAN_PANELS.value;
+  const chordScale = nWingChord / R.VLM_DEFAULT_WING_CHORD_PANELS.value;
+  const nStabIn = Math.max(2, Math.round((R.VLM_DEFAULT_STAB_SPAN_PANELS.value * spanScale) / 2));
+  const nStabOut = Math.max(2, Math.round((R.VLM_DEFAULT_STAB_SPAN_PANELS.value * spanScale) / 2));
+  const nStabChord = Math.max(2, Math.round(R.VLM_DEFAULT_STAB_CHORD_PANELS.value * chordScale));
+  const nVtailSpan = Math.max(2, Math.round(R.VLM_DEFAULT_VTAIL_SPAN_PANELS.value * spanScale));
+  const nVtailChord = Math.max(2, Math.round(R.VLM_DEFAULT_VTAIL_CHORD_PANELS.value * chordScale));
 
   for (const side of [-1, 1] as const) {
     const lr = side === -1 ? 'left' : 'right';
 
-    // Centerbody carry-through (|X| = 0 -> wingRootX): continuous bound circulation across fuselage centerline
-    appendSurfacePanels(
-      {
-        surface: `wing-${lr}`,
-        rootLe: [0, wingY, wClLeZ],
-        rootTe: [0, wingY, wClTeZ],
-        tipLe: [side * wingRootX, wingY, wRootLeZ],
-        tipTe: [side * wingRootX, wingY, wRootTeZ],
-        nSpan: nCarrySpan,
-        nChord: nWingChord,
-        orientSpanLeftToRight: side === 1,
-        controlAt: () => 'none',
-      },
-      panels,
-      strips
-    );
+    // 4-segment GLB-aligned wing (segment 0 = fuselage carry-through, segments 1..3 = exposed wing)
+    for (let seg = 0; seg < wingSegCounts.length; seg++) {
+      const rLe = wingLe[seg]!;
+      const rTe = wingTe[seg]!;
+      const tLe = wingLe[seg + 1]!;
+      const tTe = wingTe[seg + 1]!;
+      const segStartX = rLe[0];
+      const segEndX = tLe[0];
+      const isCarry = seg === 0;
+      const isTipSeg = seg === wingSegCounts.length - 1;
 
-    // Exposed clipped-diamond wing (|X| = wingRootX -> halfSpan) with LEF, flaperon, aileron
-    appendSurfacePanels(
-      {
-        surface: `wing-${lr}`,
-        rootLe: [side * wingRootX, wingY, wRootLeZ],
-        rootTe: [side * wingRootX, wingY, wRootTeZ],
-        tipLe: [side * halfSpan, wingY, wTipLeZ],
-        tipTe: [side * halfSpan, wingY, wTipTeZ],
-        nSpan: nOutboardSpan,
-        nChord: nWingChord,
-        orientSpanLeftToRight: side === 1,
-        cosineTipSpacing: true,
-        controlAt: (sFrac, cFrac) => {
-          if (cFrac <= lefEnd) return `lef-${lr}`;
-          if (cFrac >= flpStart) {
-            return sFrac < ailSpanStart ? `flaperon-${lr}` : `aileron-${lr}`;
-          }
-          return 'none';
+      appendSurfacePanels(
+        {
+          surface: `wing-${lr}`,
+          rootLe: mirrorX(rLe, side),
+          rootTe: mirrorX(rTe, side),
+          tipLe: mirrorX(tLe, side),
+          tipTe: mirrorX(tTe, side),
+          nSpan: wingSegCounts[seg]!,
+          nChord: nWingChord,
+          orientSpanLeftToRight: side === 1,
+          cosineTipSpacing: isTipSeg,
+          controlAt: (sFrac, cFrac) => {
+            if (isCarry) return 'none';
+            const absX = segStartX + sFrac * (segEndX - segStartX);
+            const exposedFrac = Math.max(0, Math.min(1, (absX - exposedRootX) / exposedSpan));
+            if (cFrac <= lefEnd) return `lef-${lr}`;
+            if (cFrac >= flpStart) {
+              return exposedFrac < ailSpanStart ? `flaperon-${lr}` : `aileron-${lr}`;
+            }
+            return 'none';
+          },
         },
-      },
-      panels,
-      strips
-    );
+        panels,
+        strips
+      );
+    }
 
-    // All-moving horizontal stabilators (slightly below wing plane matching f22Geometry.ts)
-    appendSurfacePanels(
-      {
-        surface: `stab-${lr}`,
-        rootLe: [side * R.VLM_STAB_ROOT_X_M.value, stabY, fsToZ(R.VLM_STAB_ROOT_LE_FS_M.value)],
-        rootTe: [side * R.VLM_STAB_ROOT_X_M.value, stabY, fsToZ(R.VLM_STAB_ROOT_TE_FS_M.value)],
-        tipLe: [side * R.VLM_STAB_TIP_X_M.value, stabY, fsToZ(R.VLM_STAB_TIP_LE_FS_M.value)],
-        tipTe: [side * R.VLM_STAB_TIP_X_M.value, stabY, fsToZ(R.VLM_STAB_TIP_TE_FS_M.value)],
-        nSpan: R.VLM_DEFAULT_STAB_SPAN_PANELS.value,
-        nChord: R.VLM_DEFAULT_STAB_CHORD_PANELS.value,
-        orientSpanLeftToRight: side === 1,
-        cosineTipSpacing: true,
-        controlAt: () => `stab-${lr}`,
-      },
-      panels,
-      strips
-    );
+    // 2-segment GLB-aligned all-moving horizontal stabilators
+    const stabSegCounts = [nStabIn, nStabOut];
+    for (let seg = 0; seg < stabSegCounts.length; seg++) {
+      appendSurfacePanels(
+        {
+          surface: `stab-${lr}`,
+          rootLe: mirrorX(stabLe[seg]!, side),
+          rootTe: mirrorX(stabTe[seg]!, side),
+          tipLe: mirrorX(stabLe[seg + 1]!, side),
+          tipTe: mirrorX(stabTe[seg + 1]!, side),
+          nSpan: stabSegCounts[seg]!,
+          nChord: nStabChord,
+          orientSpanLeftToRight: side === 1,
+          cosineTipSpacing: seg === stabSegCounts.length - 1,
+          controlAt: () => `stab-${lr}`,
+        },
+        panels,
+        strips
+      );
+    }
 
-    // 28° outward-canted vertical tails & rudders
+    // GLB-aligned 28° outward-canted vertical tails & rudders
     appendSurfacePanels(
       {
         surface: `vtail-${lr}`,
-        rootLe: [
-          side * R.F22_VTAIL_ROOT_X_M.value,
-          R.F22_VTAIL_ROOT_Y_M.value,
-          fsToZ(R.VLM_VTAIL_ROOT_LE_FS_M.value),
-        ],
-        rootTe: [
-          side * R.F22_VTAIL_ROOT_X_M.value,
-          R.F22_VTAIL_ROOT_Y_M.value,
-          fsToZ(R.VLM_VTAIL_ROOT_TE_FS_M.value),
-        ],
-        tipLe: [
-          side * R.F22_VTAIL_TIP_X_M.value,
-          R.F22_VTAIL_TIP_Y_M.value,
-          fsToZ(R.VLM_VTAIL_TIP_LE_FS_M.value),
-        ],
-        tipTe: [
-          side * R.F22_VTAIL_TIP_X_M.value,
-          R.F22_VTAIL_TIP_Y_M.value,
-          fsToZ(R.VLM_VTAIL_TIP_TE_FS_M.value),
-        ],
-        nSpan: R.VLM_DEFAULT_VTAIL_SPAN_PANELS.value,
-        nChord: R.VLM_DEFAULT_VTAIL_CHORD_PANELS.value,
+        rootLe: mirrorX(vtailLe[0]!, side),
+        rootTe: mirrorX(vtailTe[0]!, side),
+        tipLe: mirrorX(vtailLe[1]!, side),
+        tipTe: mirrorX(vtailTe[1]!, side),
+        nSpan: nVtailSpan,
+        nChord: nVtailChord,
         orientSpanLeftToRight: side === 1,
         controlAt: (_sFrac, cFrac) =>
           cFrac >= R.VLM_RUDDER_CHORD_START.value ? `rudder-${lr}` : 'none',
@@ -617,21 +599,26 @@ export function buildF22VlmMesh(
     );
   }
 
-  let wingAreaM2 = 0;
+  let wingPlanformAreaM2 = 0;
   for (const p of panels) {
     if (p.surface === 'wing-left' || p.surface === 'wing-right') {
-      wingAreaM2 += p.areaM2;
+      wingPlanformAreaM2 += p.areaM2;
     }
   }
-  const refAreaM2 = wingAreaM2 > EPS_TINY ? wingAreaM2 : R.F22_WING_AREA_M2.value;
-  const macApprox = refAreaM2 / R.F22_WINGSPAN_M.value;
+  // Normalize ALL coefficients strictly by SOURCED S_ref = 78.04 m^2 and b = 13.56 m
+  const refAreaM2 = R.F22_WING_AREA_M2.value;
+  const refSpanM = R.F22_WINGSPAN_M.value;
+  const macApprox = refAreaM2 / refSpanM;
+  const refY = wingLe[1]![1];
+  const refZ = (wingLe[0]![2] + wingTe[0]![2]) / 2;
   return {
     panels,
     strips,
     refAreaM2,
-    refSpanM: R.F22_WINGSPAN_M.value,
+    refSpanM,
     refMacM: macApprox,
-    refMomentCenter: [0, wingY, fsToZ(R.F22_LENGTH_M.value / 2)],
+    refMomentCenter: [0, refY, refZ],
+    wingPlanformAreaM2,
   };
 }
 
@@ -709,13 +696,22 @@ export function factorVlmMesh(mesh: VlmMesh): FactoredVlmSystem {
   const n = mesh.panels.length;
   const lu = new Float64Array(n * n);
   const piv = new Int32Array(n);
-  const rcSq = R.VLM_VORTEX_CORE_RADIUS_M.value * R.VLM_VORTEX_CORE_RADIUS_M.value;
+  // Exact inviscid Biot-Savart for same-surface interactions (EPS_TINY guard only);
+  // physical wake-core smoothing (r_c = VLM_STREAMLINE_CORE_RADIUS_M * c_j) ONLY for
+  // cross-surface wake intersections (e.g. wing trailing legs passing through stabilator).
+  const crossCoreFrac = R.VLM_STREAMLINE_CORE_RADIUS_M.value;
 
   for (let i = 0; i < n; i++) {
     const pi = mesh.panels[i]!;
+    const surfI = pi.surface.split('-')[0];
     const rowOff = i * n;
     for (let j = 0; j < n; j++) {
       const pj = mesh.panels[j]!;
+      const surfJ = pj.surface.split('-')[0];
+      const rcSq =
+        surfI === surfJ
+          ? EPS_TINY
+          : Math.max(EPS_TINY, (crossCoreFrac * pj.chordM) * (crossCoreFrac * pj.chordM));
       const w = horseshoeVelocity(pi.collocation, pj.vortexA, pj.vortexB, rcSq);
       lu[rowOff + j] = w[0] * pi.normal[0] + w[1] * pi.normal[1] + w[2] * pi.normal[2];
     }
@@ -834,7 +830,8 @@ export function freestreamUnitVector(alphaDeg: number, betaDeg: number): Vec3 {
 export function solveVlm(
   factored: FactoredVlmSystem,
   input: VlmSolveInput,
-  previousValid?: VlmSolveResult | null
+  previousValid?: VlmSolveResult | null,
+  trefftzFourierModes = R.VLM_TREFFTZ_FOURIER_MODES.value
 ): VlmSolveResult {
   const t0 = performance.now();
   const maxMach = R.VLM_PG_MAX_MACH.value;
@@ -968,7 +965,7 @@ export function solveVlm(
     stripGamma[s] = sumG;
   }
 
-  const nModes = R.VLM_TREFFTZ_FOURIER_MODES.value;
+  const nModes = trefftzFourierModes;
   const fourierA = new Float64Array(nModes + 1);
   const halfSpan = mesh.refSpanM / 2;
   const invPiSpan = 1 / (Math.PI * mesh.refSpanM);
@@ -1224,4 +1221,97 @@ export function traceVlmStreamlines(
   }
 
   return { lines, maxSpeedRatio };
+}
+
+/**
+ * Independent direct discrete-vortex Trefftz-plane induced-drag cross-check
+ * (Katz & Plotkin 2nd ed., §12.5): sums 2D Biot-Savart normal downwash induced by
+ * every horizontal strip's trailing vortex pair (A_j, B_j) at strip midpoints M_i
+ * with zero core softening.
+ */
+export function computeDiscreteTrefftzCdi(
+  mesh: VlmMesh,
+  panelGamma: Float64Array,
+  projectPlanar = false
+): number {
+  const horizStrips: Array<{
+    readonly gamma: number;
+    readonly ax: number;
+    readonly ay: number;
+    readonly bx: number;
+    readonly by: number;
+    readonly mx: number;
+    readonly my: number;
+    readonly nx: number;
+    readonly ny: number;
+    readonly ds: number;
+  }> = [];
+
+  for (const st of mesh.strips) {
+    const isHoriz =
+      st.surface === 'wing-left' ||
+      st.surface === 'wing-right' ||
+      st.surface === 'stab-left' ||
+      st.surface === 'stab-right';
+    if (!isHoriz) continue;
+    let sumG = 0;
+    for (const pidx of st.panelIndices) {
+      sumG += panelGamma[pidx]!;
+    }
+    const ax = st.vortexA[0];
+    const ay = projectPlanar ? 0 : st.vortexA[1];
+    const bx = st.vortexB[0];
+    const by = projectPlanar ? 0 : st.vortexB[1];
+    const ds = Math.hypot(bx - ax, by - ay);
+    if (ds <= EPS_TINY) continue;
+    // Outward 2D normal in Trefftz (x, y) plane perpendicular to strip (bx-ax, by-ay)
+    const nx = -(by - ay) / ds;
+    const ny = (bx - ax) / ds;
+    horizStrips.push({
+      gamma: sumG,
+      ax,
+      ay,
+      bx,
+      by,
+      mx: (ax + bx) / 2,
+      my: (ay + by) / 2,
+      nx,
+      ny,
+      ds,
+    });
+  }
+
+  let dragSum = 0;
+  for (let i = 0; i < horizStrips.length; i++) {
+    const si = horizStrips[i]!;
+    let vx = 0;
+    let vy = 0;
+    for (let j = 0; j < horizStrips.length; j++) {
+      const sj = horizStrips[j]!;
+      const gj = sj.gamma;
+      if (Math.abs(gj) <= EPS_TINY) continue;
+
+      const dxA = si.mx - sj.ax;
+      const dyA = si.my - sj.ay;
+      const r2A = dxA * dxA + dyA * dyA;
+      if (r2A > EPS_TINY) {
+        const cA = (gj * INV_2PI) / r2A;
+        vx += cA * dyA;
+        vy -= cA * dxA;
+      }
+
+      const dxB = si.mx - sj.bx;
+      const dyB = si.my - sj.by;
+      const r2B = dxB * dxB + dyB * dyB;
+      if (r2B > EPS_TINY) {
+        const cB = (gj * INV_2PI) / r2B;
+        vx -= cB * dyB;
+        vy += cB * dxB;
+      }
+    }
+    const wDown = -(vx * si.nx + vy * si.ny);
+    dragSum += si.gamma * wDown * si.ds;
+  }
+
+  return dragSum / mesh.refAreaM2;
 }

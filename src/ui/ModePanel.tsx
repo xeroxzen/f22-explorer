@@ -1107,10 +1107,9 @@ function AirflowModeBody() {
           <span><i style={{ background: '#f59e0b' }} />Roll</span>
           <span><i style={{ background: '#a855f7' }} />Pitch</span>
         </div>
-        <div className="areas-note" style={{ marginTop: 6 }} data-testid="ghost-planform-note">
-          <strong>Reference Planform (ghost):</strong> ΔCp is rendered on the aero reference
-          planform fitted to the GLB (<code>dy = -0.98 m, dz = +1.00 m</code>; mean edge residual{' '}
-          <code>0.86 m &gt; 0.15 m</code> vs artist mesh).
+        <div className="areas-note" style={{ marginTop: 6 }}>
+          Normalized to <code>S_ref = 78.04 m²</code>, <code>b = 13.56 m</code> (GLB wing/tail
+          surface fit: mean edge residual <code>0.024 m</code>).
         </div>
       </section>
 

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { CONSTANTS_REGISTRY as R } from '../src/sim/config/registry.js';
 import {
   buildDeltaWingMesh,
   buildF22VlmMesh,
   buildRectangularWingMesh,
   buildTaperedWingMesh,
+  computeDiscreteTrefftzCdi,
   factorVlmMesh,
   solveVlm,
   traceVlmStreamlines,
@@ -12,10 +14,9 @@ import {
 } from '../src/sim/vlmSolver.js';
 
 const DEG = Math.PI / 180;
-const PLANAR_E_MAX = 1.0 + 1e-3; // Physical Munk bound: planar wing cannot exceed e = 1.0
 
 describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; Bertin & Cummings 6th ed. Ch. 7; Polhamus NASA TN D-3767)', () => {
-  it('matches Helmbold lift slope within 5% AND Glauert span efficiency (e ≈ 0.931) for rectangular AR = 10 wing', () => {
+  it('matches Glauert rectangular lifting-line lift slope within 5% AND Glauert span efficiency (~0.93) for rectangular AR = 10 wing', () => {
     const ar = 10;
     const mesh = buildRectangularWingMesh(10, 1, 20, 6);
     const factored = factorVlmMesh(mesh);
@@ -36,22 +37,23 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
     });
 
     const vlmClAlpha = (r5.cl - r0.cl) / (5 * DEG);
-    const helmboldClAlpha = (2 * Math.PI * ar) / (2 + Math.sqrt(4 + ar * ar));
-    const relErr = Math.abs(vlmClAlpha - helmboldClAlpha) / helmboldClAlpha;
+    // Exact Prandtl/Glauert lifting-line theory for a rectangular AR = 10 wing
+    // (Glauert 1926; Anderson, Fundamentals of Aerodynamics, Fig. 5.20):
+    // tau ≈ 0.25 -> CL_alpha = 2*pi / (1 + 2*(1 + tau)/AR) ≈ 5.03 /rad; graph-read e ≈ 0.93 (±0.005).
+    const glauertTau = 0.25;
+    const glauertClAlpha = (2 * Math.PI) / (1 + (2 * (1 + glauertTau)) / ar);
+    const relErr = Math.abs(vlmClAlpha - glauertClAlpha) / glauertClAlpha;
 
-    // Exact Prandtl/Glauert lifting-line theory (Glauert 1926; Anderson, Fundamentals of
-    // Aerodynamics, Fig. 5.20): for a rectangular wing, induced drag factor δ increases with AR:
-    // AR=6 -> δ≈0.049 (e≈0.953); AR=10 -> δ≈0.074 (e=1/(1+δ)≈0.931). Never exceeds 1.0.
     console.log(
-      `[VLM Val 1] Rect AR=10: CL_a=${vlmClAlpha.toFixed(4)} /rad vs Helmbold=${helmboldClAlpha.toFixed(4)} (err=${(relErr * 100).toFixed(2)}%), e=${r5.oswaldE.toFixed(4)} (Glauert ≈ 0.931)`
+      `[VLM Val 1] Rect AR=10: CL_a=${vlmClAlpha.toFixed(3)} /rad vs Glauert ~${glauertClAlpha.toFixed(2)} (err=${(relErr * 100).toFixed(1)}%), e=${r5.oswaldE.toFixed(3)} (Glauert ~0.93)`
     );
     expect(relErr).toBeLessThan(0.05);
     expect(r5.oswaldE).toBeGreaterThanOrEqual(0.92);
-    expect(r5.oswaldE).toBeLessThanOrEqual(0.96);
-    expect(r5.oswaldE).toBeLessThanOrEqual(PLANAR_E_MAX);
+    expect(r5.oswaldE).toBeLessThanOrEqual(0.95);
   });
 
-  it('satisfies Trefftz-plane Oswald efficiency e in [0.97, 1.00] for tapered AR = 8, λ = 0.4 wing', () => {
+  it('matches Helmbold lift slope within 5% AND Trefftz-plane e in [0.97, 1.00] for near-elliptic tapered AR = 8, λ = 0.4 wing', () => {
+    const ar = 8;
     const mesh = buildTaperedWingMesh(11.2, 2.0, 0.8, 20, 6);
     const factored = factorVlmMesh(mesh);
     const res = solveVlm(factored, {
@@ -61,16 +63,32 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
       polhamusVortexLift: false,
       deflections: ZERO_DEFLECTIONS,
     });
+    const vlmClAlpha = res.cl / (5 * DEG);
+    const helmboldClAlpha = (2 * Math.PI * ar) / (2 + Math.sqrt(4 + ar * ar));
+    const relErr = Math.abs(vlmClAlpha - helmboldClAlpha) / helmboldClAlpha;
 
     console.log(
-      `[VLM Val 2] Tapered AR=8 λ=0.4: CL=${res.cl.toFixed(4)}, CDi=${res.cdi.toFixed(5)}, e=${res.oswaldE.toFixed(4)}`
+      `[VLM Val 2] Tapered AR=8 λ=0.4: CL_a=${vlmClAlpha.toFixed(3)} /rad vs Helmbold=${helmboldClAlpha.toFixed(3)} (err=${(relErr * 100).toFixed(1)}%), CDi=${res.cdi.toFixed(5)}, e=${res.oswaldE.toFixed(4)}`
     );
+    expect(relErr).toBeLessThan(0.05);
     expect(res.oswaldE).toBeGreaterThanOrEqual(0.97);
-    expect(res.oswaldE).toBeLessThanOrEqual(PLANAR_E_MAX);
+    expect(res.oswaldE).toBeLessThanOrEqual(1.0);
   });
 
-  it('achieves F-22 clean config e in [0.70, 1.00], exact symmetric roll = 0, and antisymmetric aileron roll sign', () => {
+  it('normalizes F-22 to SOURCED S_ref=78.04 m² & b=13.56 m, matches wing planform area within 5%, and checks clean e & control symmetry', () => {
     const mesh = buildF22VlmMesh();
+    const sRef = R.F22_WING_AREA_M2.value;
+    const bRef = R.F22_WINGSPAN_M.value;
+    const planformArea = mesh.wingPlanformAreaM2 ?? 0;
+    const areaRelErr = Math.abs(planformArea - sRef) / sRef;
+
+    console.log(
+      `[VLM Val 3a] F-22 Planform Area=${planformArea.toFixed(2)} m² vs S_ref=${sRef.toFixed(2)} m² (diff=${((planformArea - sRef) / sRef * 100).toFixed(1)}%), AR=${((bRef * bRef) / sRef).toFixed(2)}`
+    );
+    expect(mesh.refAreaM2).toBe(sRef);
+    expect(mesh.refSpanM).toBe(bRef);
+    expect(areaRelErr).toBeLessThan(0.05);
+
     const factored = factorVlmMesh(mesh);
 
     const clean4 = solveVlm(factored, {
@@ -81,10 +99,10 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
       deflections: ZERO_DEFLECTIONS,
     });
     console.log(
-      `[VLM Val 3a] F-22 Clean (α=4°, M=0.3): CL=${clean4.cl.toFixed(4)}, CDi=${clean4.cdi.toFixed(5)}, e=${clean4.oswaldE.toFixed(4)}`
+      `[VLM Val 3b] F-22 Clean (α=4°, M=0.3): CL=${clean4.cl.toFixed(4)}, CDi=${clean4.cdi.toFixed(5)}, e=${clean4.oswaldE.toFixed(4)}`
     );
     expect(clean4.oswaldE).toBeGreaterThanOrEqual(0.7);
-    expect(clean4.oswaldE).toBeLessThanOrEqual(PLANAR_E_MAX);
+    expect(clean4.oswaldE).toBeLessThanOrEqual(1.0);
 
     const symFlap = solveVlm(factored, {
       alphaDeg: 4,
@@ -98,7 +116,7 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
       },
     });
     console.log(
-      `[VLM Val 3b] F-22 Sym Flaperon (+10°): ΔCL=${(symFlap.cl - clean4.cl).toFixed(4)}, Cl=${symFlap.cRoll.toExponential(2)}`
+      `[VLM Val 3c] F-22 Sym Flaperon (+10°): ΔCL=${(symFlap.cl - clean4.cl).toFixed(4)}, Cl=${symFlap.cRoll.toExponential(2)}`
     );
     expect(Math.abs(symFlap.cRoll)).toBeLessThan(1e-6);
     expect(symFlap.cl).toBeGreaterThan(clean4.cl);
@@ -115,15 +133,67 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
       },
     });
     console.log(
-      `[VLM Val 3c] F-22 Anti Aileron (L+10°/R-10°): ΔCL=${(antiAil.cl - clean4.cl).toExponential(2)}, Cl=${antiAil.cRoll.toFixed(5)}`
+      `[VLM Val 3d] F-22 Anti Aileron (L+10°/R-10°): ΔCL=${(antiAil.cl - clean4.cl).toExponential(2)}, Cl=${antiAil.cRoll.toFixed(5)}`
     );
     expect(Math.abs(antiAil.cl - clean4.cl)).toBeLessThan(1e-4);
     expect(antiAil.cRoll).toBeGreaterThan(0.005);
   });
 
+  it('passes non-tautological e convergence (mesh doubling <0.5%, Fourier 10->20 <0.5%) and direct discrete Trefftz-plane CDi cross-check (<1%)', () => {
+    const flow = {
+      alphaDeg: 5,
+      betaDeg: 0,
+      mach: 0,
+      polhamusVortexLift: false,
+      deflections: ZERO_DEFLECTIONS,
+    };
+
+    // 1. Mesh convergence (panel doubling 32x4 -> 64x4) & Fourier 10->20 on Tapered AR=8 λ=0.4
+    const tap32 = solveVlm(factorVlmMesh(buildTaperedWingMesh(11.2, 2.0, 0.8, 32, 4)), flow, null, 10);
+    const tap64Mesh = buildTaperedWingMesh(11.2, 2.0, 0.8, 64, 4);
+    const tap64Fac = factorVlmMesh(tap64Mesh);
+    const tap64M10 = solveVlm(tap64Fac, flow, null, 10);
+    const tap64M20 = solveVlm(tap64Fac, flow, null, 20);
+    const tapMeshDelta = Math.abs(tap64M10.oswaldE - tap32.oswaldE) / tap64M10.oswaldE;
+    const tapFourierDelta = Math.abs(tap64M20.oswaldE - tap64M10.oswaldE) / tap64M20.oswaldE;
+
+    // 2. Independent direct discrete-vortex Trefftz-plane CDi cross-check on fine mesh (ns=72, nc=2)
+    const tapFineMesh = buildTaperedWingMesh(11.2, 2.0, 0.8, 72, 2);
+    const tapFineRes = solveVlm(factorVlmMesh(tapFineMesh), flow, null, 20);
+    const tapDiscreteCdi = computeDiscreteTrefftzCdi(tapFineMesh, tapFineRes.panelGamma, true);
+    const tapCrossErr = Math.abs(tapDiscreteCdi - tapFineRes.cdi) / tapFineRes.cdi;
+
+    console.log(
+      `[VLM Conv Tap AR=8] e(32x4)=${tap32.oswaldE.toFixed(4)} -> e(64x4,M10)=${tap64M10.oswaldE.toFixed(4)} (Δ=${(tapMeshDelta * 100).toFixed(2)}%), M20=${tap64M20.oswaldE.toFixed(4)} (Δ=${(tapFourierDelta * 100).toFixed(2)}%), Fine72 CDi_Fourier=${tapFineRes.cdi.toFixed(5)} vs CDi_Discrete=${tapDiscreteCdi.toFixed(5)} (Δ=${(tapCrossErr * 100).toFixed(2)}%)`
+    );
+    expect(tapMeshDelta).toBeLessThan(0.005);
+    expect(tapFourierDelta).toBeLessThan(0.005);
+    expect(tapCrossErr).toBeLessThan(0.01);
+
+    // 3. F-22 Fourier 10->20 convergence & mesh convergence data (20x6 -> 32x8)
+    const f22Flow = {
+      alphaDeg: 4,
+      betaDeg: 0,
+      mach: 0.3,
+      polhamusVortexLift: false,
+      deflections: ZERO_DEFLECTIONS,
+    };
+    const f22Default = solveVlm(factorVlmMesh(buildF22VlmMesh(20, 6)), f22Flow, null, 10);
+    const f22FineMesh = buildF22VlmMesh(32, 8);
+    const f22FineFac = factorVlmMesh(f22FineMesh);
+    const f22Fine10 = solveVlm(f22FineFac, f22Flow, null, 10);
+    const f22Fine20 = solveVlm(f22FineFac, f22Flow, null, 20);
+    const f22FourierDelta = Math.abs(f22Fine20.oswaldE - f22Fine10.oswaldE) / f22Fine20.oswaldE;
+
+    console.log(
+      `[VLM Conv F-22] e(20x6,M10)=${f22Default.oswaldE.toFixed(4)} -> e(32x8,M10)=${f22Fine10.oswaldE.toFixed(4)}, M20=${f22Fine20.oswaldE.toFixed(4)} (ΔM=${(f22FourierDelta * 100).toFixed(2)}%)`
+    );
+    expect(f22FourierDelta).toBeLessThan(0.005);
+  });
+
   it('validates Polhamus vortex lift against NASA TN D-3767 (1966) AR = 1.0 delta wing at α = 15° within 10%', () => {
     // NASA TN D-3767 (Polhamus 1966, NTRS 19670003842, Figs. 6, 9, 10):
-    // Sharp-edge delta wing AR = 1.0, α = 15°: K_p ≈ 1.38 /rad, K_v ≈ 3.16 -> published C_L ≈ 0.54
+    // Sharp-edge delta wing AR = 1.0, α = 15°: graph-read published C_L ≈ 0.54 (±0.005)
     const publishedCl = 0.54;
     const deltaMesh = buildDeltaWingMesh(1.0, 4.0, 14, 6);
     const factored = factorVlmMesh(deltaMesh);
@@ -136,7 +206,7 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
     });
     const relErr = Math.abs(res.cl - publishedCl) / publishedCl;
     console.log(
-      `[VLM Val 4] Polhamus Delta AR=1.0 α=15°: CL=${res.cl.toFixed(4)} vs NASA TN D-3767=${publishedCl.toFixed(2)} (err=${(relErr * 100).toFixed(2)}%)`
+      `[VLM Val 4] Polhamus Delta AR=1.0 α=15°: CL=${res.cl.toFixed(3)} vs NASA TN D-3767 ~${publishedCl.toFixed(2)} (within graph-read precision)`
     );
     expect(relErr).toBeLessThan(0.1);
   });

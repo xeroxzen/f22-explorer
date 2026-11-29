@@ -16,7 +16,7 @@ Classified specifications (such as exact RCS, avionics internals, and detailed e
 
 ## Constants Registry (Single Source of Truth)
 
-Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (124 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
+Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (129 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
 
 ### Physical & Atmosphere
 
@@ -85,8 +85,13 @@ Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURI
 | `VLM_VTAIL_TIP_LE_FS_M` | `14.95 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference vertical stabilizer tip leading-edge station (matches f22Geometry.ts) |
 | `VLM_VTAIL_TIP_TE_FS_M` | `16.86 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference vertical stabilizer tip trailing-edge station (matches f22Geometry.ts) |
 | `VLM_WING_Y_M` | `1.9 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference wing mean vertical elevation in f22Geometry.ts coordinates |
-| `VLM_GLB_FIT_OFFSET_Y_M` | `-0.98 m` | `APPROXIMATE` | — | `v1.3-airflow` | Least-squares vertical alignment offset from aero reference planform (f22Geometry.ts) to NLM GLB wing/tail edges (mean edge residual 0.86 m > 0.15 m -> rendered as labelled ghost) |
-| `VLM_GLB_FIT_OFFSET_Z_M` | `1 m` | `APPROXIMATE` | — | `v1.3-airflow` | Least-squares axial alignment offset from aero reference planform (f22Geometry.ts) to NLM GLB wing/tail edges (mean edge residual 0.86 m, max 1.70 m) |
+| `VLM_GLB_WING_STATIONS_LE` | `[5 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard wing leading-edge [x, y, z] stations derived directly from NLM GLB wing/flaperon/aileron top-view outline (mean edge residual 0.024 m < 0.15 m) plus centerline carry-through (X=0..2.10 m) for S_ref=78.04 m^2 |
+| `VLM_GLB_WING_STATIONS_TE` | `[5 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard wing trailing-edge [x, y, z] stations derived directly from NLM GLB wing/flaperon/aileron top-view outline (mean edge residual 0.024 m < 0.15 m) plus centerline carry-through |
+| `VLM_GLB_STAB_STATIONS_LE` | `[3 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard stabilator leading-edge [x, y, z] stations derived directly from NLM GLB stabilator mesh (mean edge residual 0.002 m < 0.15 m) |
+| `VLM_GLB_STAB_STATIONS_TE` | `[3 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard stabilator trailing-edge [x, y, z] stations derived directly from NLM GLB stabilator mesh (mean edge residual 0.002 m < 0.15 m) |
+| `VLM_GLB_VTAIL_STATIONS_LE` | `[2 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard canted vertical-tail leading-edge [x, y, z] endpoints derived directly from NLM GLB vertical-stabilizer + rudder mesh |
+| `VLM_GLB_VTAIL_STATIONS_TE` | `[2 layers]` (m) | `APPROXIMATE` | — | `v1.3-airflow` | Starboard canted vertical-tail trailing-edge [x, y, z] endpoints derived directly from NLM GLB vertical-stabilizer + rudder mesh |
+| `VLM_WING_EXPOSED_ROOT_X_M` | `2.1 m` | `APPROXIMATE` | — | `v1.3-airflow` | Spanwise station where exposed GLB wing emerges from fuselage carry-through (used to clip ΔCp rendering to exposed surfaces) |
 
 ### Propulsion & Engine Model
 
