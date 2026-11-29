@@ -71,7 +71,7 @@ export async function assertSingleActiveModeTab(
 ): Promise<void> {
   // Move mouse to neutral corner so hover state cannot visually masquerade as active
   await page.mouse.move(10, 10);
-  // Wait for the 140ms CSS background transition to finish before asserting computed fill
+  // Wait for the 140ms CSS background transition to finish (generous timeout for 2-vCPU SwiftShader CI)
   await expect
     .poll(
       async () =>
@@ -79,7 +79,7 @@ export async function assertSingleActiveModeTab(
           const el = document.querySelector<HTMLButtonElement>(`[data-testid="mode-${id}"]`);
           return el ? getComputedStyle(el).backgroundColor : '';
         }, expectedModeId),
-      { timeout: 2000 }
+      { timeout: 10_000 }
     )
     .toBe('rgb(2, 132, 199)');
 
