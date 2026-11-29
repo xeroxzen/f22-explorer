@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { CONSTANTS_REGISTRY as R } from '../sim/config/registry.js';
-import { getF22VlmMesh, requestVlmSolve } from '../sim/vlmClient.js';
+import { getF22VlmMesh, requestVlmSolve, subscribeVlmFactoring } from '../sim/vlmClient.js';
 import { traceVlmStreamlines, type Vec3, type VlmControlDeflections } from '../sim/vlmSolver.js';
 import { useExplorerStore } from '../store/explorerStore.js';
 
@@ -77,8 +77,11 @@ export function AirflowOverlay() {
   const flaps = useExplorerStore((s) => s.flaps);
   const vlmResult = useExplorerStore((s) => s.vlmResult);
   const setVlmResult = useExplorerStore((s) => s.setVlmResult);
+  const setVlmFactoring = useExplorerStore((s) => s.setVlmFactoring);
 
   const mesh = useMemo(() => getF22VlmMesh(), []);
+
+  useEffect(() => subscribeVlmFactoring(setVlmFactoring), [setVlmFactoring]);
 
   // Map stick + flaps + rudder directly to VLM control-surface deflections
   const deflections = useMemo<VlmControlDeflections>(() => {

@@ -65,7 +65,21 @@ The pure-TypeScript Horseshoe-Vortex VLM aerodynamic solver (`src/sim/vlmSolver.
 
 *Note on GLB surface fit & drag polar provenance:* The F-22 VLM wing, stabilator, and vertical-tail planform outlines are derived directly from the NLM GLB meshes (`public/models/f22-raptor-nlm.glb`), achieving a **mean edge residual of `0.024 m`** on the exposed wing and **`0.002 m`** on the stabilator (both `< 0.15 m`), so `ΔCp` renders directly on the actual wing and tail surfaces. Coefficients are normalized strictly by the `SOURCED` USAF `S_ref = 78.04 m²` and `b = 13.56 m` (`AR = 2.36`), while `src/scene/f22Geometry.ts` remains preserved as the parametric reference geometry. The actual F-22 drag polar is **`NOT_PUBLICLY_DISCLOSED`**; computed `e` reflects inviscid, attached potential flow only (viscous drag-due-to-lift and separation are not modelled).
 
-*Default mesh (`32×8` per wing half, `612` total panels) benchmark:* Measured in Chromium — **Desktop (1× CPU):** LU factorization `206 ms` (one-time in Web Worker), RHS update **`0.60 ms`** median (`0.70 ms` p95); **Mobile (4× CPU throttle, iPhone 13 viewport):** LU factorization `884 ms` (one-time in Web Worker), RHS update **`2.90 ms`** median (`4.30 ms` p95, `< 5 ms`).
+*Default VLM Mesh Panel Breakdown (Auto-Generated):*
+
+<!-- BEGIN GENERATED: VLM_MESH_BREAKDOWN -->
+<!-- Auto-generated from src/sim/config/registry.ts and buildF22VlmMesh() via `pnpm docs:readme`. Do not edit by hand. -->
+
+| Surface | Panels per Half (span × chord) | Halves | Total Panels |
+| :--- | :---: | :---: | :---: |
+| Main Wing (incl. carry-through) | `32 × 8` (256) | 2 | **512** |
+| Horizontal Stabilators | `8 × 4` (32) | 2 | **64** |
+| Canted Vertical Tails | `6 × 3` (18) | 2 | **36** |
+| **Total Default VLM Mesh** | — | — | **612** |
+
+<!-- END GENERATED: VLM_MESH_BREAKDOWN -->
+
+*Default mesh solver benchmark:* Measured in Chromium on the `32×8` default mesh (one-time LU factorization runs off-main-thread in the Web Worker; Mach, AoA, sideslip, Polhamus, and control-surface changes reuse the factored matrix with zero refactorization): **Desktop (1× CPU):** LU `~206 ms`, RHS update **`0.60 ms`** median (`0.70 ms` p95); **Mobile (4× CPU throttle, iPhone 13 viewport):** LU `~884 ms`, RHS update **`2.90 ms`** median (`4.30 ms` p95, `< 5 ms`).
 
 ## Running Locally
 

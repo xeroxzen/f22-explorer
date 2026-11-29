@@ -1315,3 +1315,63 @@ export function computeDiscreteTrefftzCdi(
 
   return dragSum / mesh.refAreaM2;
 }
+
+export interface VlmSession {
+  readonly getFactorCount: () => number;
+  readonly getPanelCount: () => number;
+  readonly configureGeometry: (
+    nWingSpan?: number,
+    nWingChord?: number
+  ) => { readonly panelCount: number; readonly factorTimeMs: number; readonly refactored: boolean };
+  readonly solve: (input: VlmSolveInput) => VlmSolveResult;
+}
+
+/**
+ * Stateful VLM solver session used by the Web Worker and unit tests.
+ *
+ * Refactorization contract:
+ * - Only initial setup or a change in mesh geometry (nWingSpan / nWingChord) via
+ *   `configureGeometry()` triggers LU factorization of the aerodynamic influence matrix.
+ * - Mach (Prandtl-Glauert 1/sqrt(1 - M^2) post-solve coefficient scaling only),
+ *   angle of attack, sideslip, Polhamus vortex-lift toggle, and all control-surface
+ *   deflections NEVER trigger LU refactorization; they reuse the cached LU factors.
+ */
+export function createVlmSession(): VlmSession {
+  let factored: FactoredVlmSystem | null = null;
+  let lastValid: VlmSolveResult | null = null;
+  let factorCount = 0;
+  let activeSpan: number | null = null;
+  let activeChord: number | null = null;
+
+  const configureGeometry = (
+    nWingSpan = R.VLM_DEFAULT_WING_SPAN_PANELS.value,
+    nWingChord = R.VLM_DEFAULT_WING_CHORD_PANELS.value
+  ) => {
+    if (factored && activeSpan === nWingSpan && activeChord === nWingChord) {
+      return { panelCount: factored.n, factorTimeMs: 0, refactored: false };
+    }
+    const mesh = buildF22VlmMesh(nWingSpan, nWingChord);
+    factored = factorVlmMesh(mesh);
+    lastValid = null;
+    activeSpan = nWingSpan;
+    activeChord = nWingChord;
+    factorCount++;
+    return { panelCount: factored.n, factorTimeMs: factored.factorTimeMs, refactored: true };
+  };
+
+  const solve = (input: VlmSolveInput): VlmSolveResult => {
+    if (!factored) {
+      configureGeometry();
+    }
+    const result = solveVlm(factored!, input, lastValid);
+    if (result.valid) lastValid = result;
+    return result;
+  };
+
+  return {
+    getFactorCount: () => factorCount,
+    getPanelCount: () => factored?.n ?? 0,
+    configureGeometry,
+    solve,
+  };
+}

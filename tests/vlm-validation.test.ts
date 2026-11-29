@@ -6,6 +6,7 @@ import {
   buildRectangularWingMesh,
   buildTaperedWingMesh,
   computeDiscreteTrefftzCdi,
+  createVlmSession,
   factorVlmMesh,
   solveVlm,
   traceVlmStreamlines,
@@ -265,5 +266,57 @@ describe('v1.3 Horseshoe-Vortex VLM Validation (Katz & Plotkin 2nd ed. Ch. 12; B
       `[VLM Val 5] Lamb-Oseen Streamlines (α=14°, z_seed=-10.5m): max |V|/V_inf=${trace.maxSpeedRatio.toFixed(3)} (limit <= 3.0)`
     );
     expect(trace.maxSpeedRatio).toBeLessThanOrEqual(3.0);
+  });
+
+  it('triggers LU refactorization ONLY on initial setup and geometry changes (never on Mach, AoA, sideslip, Polhamus, or control deflections)', () => {
+    const session = createVlmSession();
+    expect(session.getFactorCount()).toBe(0);
+
+    // 1. Initial solve triggers exactly 1 LU factorization on default geometry (612 panels)
+    const r0 = session.solve({
+      alphaDeg: 4,
+      betaDeg: 0,
+      mach: 0.0,
+      polhamusVortexLift: false,
+      deflections: ZERO_DEFLECTIONS,
+    });
+    expect(r0.valid).toBe(true);
+    expect(session.getFactorCount()).toBe(1);
+    expect(session.getPanelCount()).toBe(612);
+
+    // 2. Sweeping Mach (Prandtl-Glauert post-solve scaling only), AoA, sideslip, Polhamus, and deflections -> 0 refactors
+    for (const mach of [0.2, 0.45, 0.7, 0.78]) {
+      session.solve({
+        alphaDeg: 8,
+        betaDeg: 3,
+        mach,
+        polhamusVortexLift: mach >= 0.45,
+        deflections: {
+          ...ZERO_DEFLECTIONS,
+          aileronLeftDeg: 12,
+          aileronRightDeg: -12,
+          stabilatorLeftDeg: -5,
+          stabilatorRightDeg: -5,
+          rudderLeftDeg: 8,
+          rudderRightDeg: 8,
+        },
+      });
+    }
+    expect(session.getFactorCount()).toBe(1);
+
+    // 3. Re-configuring with identical default geometry -> no refactor
+    const sameGeo = session.configureGeometry();
+    expect(sameGeo.refactored).toBe(false);
+    expect(session.getFactorCount()).toBe(1);
+
+    // 4. Changing mesh geometry (nWingSpan / nWingChord) -> triggers refactorization
+    const newGeo = session.configureGeometry(16, 4);
+    expect(newGeo.refactored).toBe(true);
+    expect(session.getFactorCount()).toBe(2);
+    expect(newGeo.panelCount).toBeLessThan(612);
+
+    // 5. Re-configuring with same 16x4 geometry -> no refactor
+    expect(session.configureGeometry(16, 4).refactored).toBe(false);
+    expect(session.getFactorCount()).toBe(2);
   });
 });
