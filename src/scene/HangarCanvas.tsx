@@ -176,9 +176,10 @@ function SceneController() {
     }
   }, [camera, cameraPreset]);
 
-  // Camera preset transitions (with bounding-box auto-fit for open weapons bays + loaded stores)
+  // Camera preset transitions (with bounding-box auto-fit for open bays, thermal cutaway, and portrait/mobile views)
   useEffect(() => {
-    if (cameraPresetNonce === 0 && cameraPreset !== 'bays') return;
+    const isPortrait = size.width < size.height;
+    if (cameraPresetNonce === 0 && cameraPreset !== 'bays' && !isPortrait) return;
 
     if (cameraPreset === 'bays') {
       const box = new THREE.Box3();
@@ -259,19 +260,89 @@ function SceneController() {
 
     const p = CAMERA_PRESETS[cameraPreset];
     const isCloseView = cameraPreset === 'cockpit';
-    const aspectScale = !isCloseView && size.width < size.height ? 1.48 : 1.0;
+    const explodeScale = isCloseView
+      ? 1.0
+      : 1 + useExplorerStore.getState().explodeFactor * 0.62;
+
+    // On portrait / mobile viewports, auto-fit the live airframe Box3 to the visible viewport above the bottom sheet
+    if (!isCloseView && size.width < size.height) {
+      const box = new THREE.Box3(
+        new THREE.Vector3(-6.91, 0, -9.46),
+        new THREE.Vector3(6.91, 5.16, 9.46)
+      );
+      const airframe = scene.getObjectByName('f22-airframe');
+      if (airframe) {
+        airframe.updateMatrixWorld(true);
+        const live = new THREE.Box3().setFromObject(airframe);
+        if (!live.isEmpty()) {
+          // Clamp to physical exterior envelope so transient streamlines/plumes don't blow out framing
+          box.min.set(
+            Math.max(-7.5, live.min.x),
+            Math.max(0, live.min.y),
+            Math.max(-10.0, live.min.z)
+          );
+          box.max.set(
+            Math.min(7.5, live.max.x),
+            Math.min(6.0, live.max.y),
+            Math.min(10.0, live.max.z)
+          );
+        }
+      }
+
+      const center = box.getCenter(new THREE.Vector3());
+      const viewDir = new THREE.Vector3(...p.pos).sub(new THREE.Vector3(...p.target)).normalize();
+      const worldUp =
+        Math.abs(viewDir.y) > 0.95 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
+      const camRight = new THREE.Vector3().crossVectors(worldUp, viewDir).normalize();
+      const camUp = new THREE.Vector3().crossVectors(viewDir, camRight).normalize();
+
+      // Exact projected half-extents of the airframe Box3 in the camera basis
+      let halfW = 0;
+      let halfH = 0;
+      let halfD = 0;
+      const corner = new THREE.Vector3();
+      for (let ix = 0; ix < 2; ix++) {
+        for (let iy = 0; iy < 2; iy++) {
+          for (let iz = 0; iz < 2; iz++) {
+            corner.set(
+              (ix ? box.max.x : box.min.x) - center.x,
+              (iy ? box.max.y : box.min.y) - center.y,
+              (iz ? box.max.z : box.min.z) - center.z
+            );
+            halfW = Math.max(halfW, Math.abs(corner.dot(camRight)));
+            halfH = Math.max(halfH, Math.abs(corner.dot(camUp)));
+            halfD = Math.max(halfD, Math.abs(corner.dot(viewDir)));
+          }
+        }
+      }
+
+      const persp = camera as THREE.PerspectiveCamera;
+      const fovRad = ((persp.isPerspectiveCamera ? persp.fov : 40) * Math.PI) / 180;
+      const aspect = Math.max(0.32, size.width / Math.max(1, size.height));
+      const tanHalfV = Math.tan(fovRad / 2);
+      const tanHalfH = tanHalfV * aspect;
+      const visHeightFrac =
+        Math.max(200, size.height - bottomSheetHeightPx - 120) / Math.max(1, size.height);
+
+      const distH = halfW / (tanHalfH * 0.86) + halfD;
+      const distV = halfH / (tanHalfV * visHeightFrac * 0.84) + halfD;
+      const dist = Math.max(distH, distV) * explodeScale;
+
+      goalTargetRef.current.copy(center);
+      goalPosRef.current.copy(center).addScaledVector(viewDir, dist);
+      animatingRef.current = true;
+      return;
+    }
+
     const sheetScale =
       !isCloseView && bottomSheetHeightPx > 0
         ? 1 + (bottomSheetHeightPx / Math.max(300, size.height)) * 0.65
         : 1.0;
-    const explodeScale = isCloseView
-      ? 1.0
-      : 1 + useExplorerStore.getState().explodeFactor * 0.62;
     goalTargetRef.current.set(...p.target);
     const dir = new THREE.Vector3(...p.pos).sub(goalTargetRef.current);
     goalPosRef.current
       .copy(goalTargetRef.current)
-      .addScaledVector(dir, aspectScale * sheetScale * explodeScale);
+      .addScaledVector(dir, sheetScale * explodeScale);
     animatingRef.current = true;
   }, [
     camera,

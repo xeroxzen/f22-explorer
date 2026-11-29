@@ -381,5 +381,61 @@ export function installDebugHook(): void {
         inViewport,
       };
     },
+    getAirframeViewportCoverage() {
+      if (!activeScene || !activeCamera || !activeCanvas) return null;
+      const rect = activeCanvas.getBoundingClientRect();
+      // Compute tight world bounds across all exterior airframe parts (excluding plumes/streamlines)
+      const box = new THREE.Box3();
+      for (const id of [
+        'radome',
+        'forward-fuselage',
+        'center-fuselage',
+        'aft-fuselage',
+        'wing-left',
+        'wing-right',
+        'stabilator-left',
+        'stabilator-right',
+        'vertical-stabilizer-left',
+        'vertical-stabilizer-right',
+        'nose-landing-gear',
+        'main-landing-gear-left',
+        'main-landing-gear-right',
+      ]) {
+        const hb = hitboxes.get(id);
+        if (!hb) continue;
+        hb.boundsMesh.updateWorldMatrix(true, true);
+        box.expandByObject(hb.boundsMesh);
+      }
+      if (box.isEmpty()) return null;
+
+      let minSx = Infinity;
+      let maxSx = -Infinity;
+      let minSy = Infinity;
+      let maxSy = -Infinity;
+      const { min, max } = box;
+      for (let ix = 0; ix < 2; ix++) {
+        for (let iy = 0; iy < 2; iy++) {
+          for (let iz = 0; iz < 2; iz++) {
+            SCRATCH_CORNER.set(
+              ix ? max.x : min.x,
+              iy ? max.y : min.y,
+              iz ? max.z : min.z
+            ).project(activeCamera);
+            const sx = rect.left + ((SCRATCH_CORNER.x + 1) / 2) * rect.width;
+            const sy = rect.top + ((-SCRATCH_CORNER.y + 1) / 2) * rect.height;
+            if (sx < minSx) minSx = sx;
+            if (sx > maxSx) maxSx = sx;
+            if (sy < minSy) minSy = sy;
+            if (sy > maxSy) maxSy = sy;
+          }
+        }
+      }
+      const fullyInside =
+        minSx >= rect.left - 2 &&
+        maxSx <= rect.right + 2 &&
+        minSy >= rect.top - 2 &&
+        maxSy <= rect.bottom + 2;
+      return { fullyInside, minSx, maxSx, minSy, maxSy, width: rect.width, height: rect.height };
+    },
   };
 }
