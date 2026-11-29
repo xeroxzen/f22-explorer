@@ -68,11 +68,11 @@ Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURI
 | `F22_EMPTY_WEIGHT_KG` | `19,700 kg` | `SOURCED` | — | `phase1` | USAF F-22 Raptor Fact Sheet (43,340 lb) |
 | `F22_MTOW_KG` | `38,000 kg` | `SOURCED` | — | `phase1` | USAF F-22 Raptor Fact Sheet (83,500 lb) |
 | `F22_INTERNAL_FUEL_KG` | `8,200 kg` | `SOURCED` | — | `phase1` | USAF F-22 Raptor Fact Sheet (18,000 lb internal fuel) |
-| `VLM_DEFAULT_WING_SPAN_PANELS` | `16` | `HEURISTIC` | — | `v1.3-airflow` | Spanwise VLM panel count per wing half (tunable; balances <30 ms LU factor time and spanwise accuracy) |
-| `VLM_DEFAULT_WING_CHORD_PANELS` | `6` | `HEURISTIC` | — | `v1.3-airflow` | Chordwise VLM panel count per wing half (tunable; resolves LEF, main box, flaperon/aileron) |
-| `VLM_DEFAULT_STAB_SPAN_PANELS` | `6` | `HEURISTIC` | — | `v1.3-airflow` | Spanwise VLM panel count per horizontal stabilator half |
-| `VLM_DEFAULT_STAB_CHORD_PANELS` | `3` | `HEURISTIC` | — | `v1.3-airflow` | Chordwise VLM panel count per horizontal stabilator half |
-| `VLM_DEFAULT_VTAIL_SPAN_PANELS` | `5` | `HEURISTIC` | — | `v1.3-airflow` | Spanwise VLM panel count per canted vertical stabilizer |
+| `VLM_DEFAULT_WING_SPAN_PANELS` | `32` | `HEURISTIC` | — | `v1.3.1` | Spanwise VLM panel count per wing half (promoted to 32x8 after mobile 4x-CPU benchmark measured 2.9 ms median / 4.3 ms p95 RHS solve < 5 ms) |
+| `VLM_DEFAULT_WING_CHORD_PANELS` | `8` | `HEURISTIC` | — | `v1.3.1` | Chordwise VLM panel count per wing half (promoted to 32x8 after mobile 4x-CPU benchmark measured < 5 ms RHS solve) |
+| `VLM_DEFAULT_STAB_SPAN_PANELS` | `8` | `HEURISTIC` | — | `v1.3.1` | Spanwise VLM panel count per horizontal stabilator half (matched to 32x8 wing) |
+| `VLM_DEFAULT_STAB_CHORD_PANELS` | `4` | `HEURISTIC` | — | `v1.3.1` | Chordwise VLM panel count per horizontal stabilator half (matched to 32x8 wing) |
+| `VLM_DEFAULT_VTAIL_SPAN_PANELS` | `6` | `HEURISTIC` | — | `v1.3.1` | Spanwise VLM panel count per canted vertical stabilizer (matched to 32x8 wing) |
 | `VLM_DEFAULT_VTAIL_CHORD_PANELS` | `3` | `HEURISTIC` | — | `v1.3-airflow` | Chordwise VLM panel count per canted vertical stabilizer |
 | `VLM_STAB_ROOT_X_M` | `1.8 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference horizontal stabilator root lateral station (matches f22Geometry.ts) |
 | `VLM_STAB_TIP_X_M` | `4.4 m` | `APPROXIMATE` | — | `v1.3-airflow` | Aero reference horizontal stabilator tip lateral station (matches f22Geometry.ts) |
