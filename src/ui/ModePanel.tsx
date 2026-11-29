@@ -250,9 +250,14 @@ function ExploreModeBody() {
             type="button"
             className={`mini-btn ${gearDeployed ? 'active' : ''}`}
             onClick={() => setGearDeployed(!gearDeployed)}
+            title={
+              gearDeployed
+                ? 'Retract landing gear onto hangar maintenance jacks (or in-flight in Airflow mode)'
+                : 'Extend landing gear to ground contact (y = 0)'
+            }
             data-testid="gear-toggle-btn"
           >
-            {gearDeployed ? 'Gear Down' : 'Gear Up'}
+            {gearDeployed ? 'Gear: Down ▸ Retract' : 'Gear: Up ▸ Extend'}
           </button>
         </div>
 

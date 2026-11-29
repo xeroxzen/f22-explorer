@@ -4,6 +4,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Grid, OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer, SSAO } from '@react-three/postprocessing';
 import { soundEngine } from '../audio/soundEngine.js';
+import { CONSTANTS_REGISTRY as R } from '../sim/config/registry.js';
 import {
   QUALITY_PRESETS,
   useExplorerStore,
@@ -13,21 +14,23 @@ import { installDebugHook, updateDebugFrame } from './debugBridge.js';
 import { F22Model } from './F22Model.js';
 import { fsToZ } from './f22Geometry.js';
 
+const LIFT_Y = R.F22_GROUND_LIFT_Y_M.value;
+
 const CAMERA_PRESETS: Record<
   CameraPresetId,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  'three-quarter': { pos: [14.5, 6.2, -13.5], target: [0, 2.0, 0] },
-  front: { pos: [0, 3.0, -21.0], target: [0, 2.2, 0] },
-  top: { pos: [0, 31.0, -0.01], target: [0, 1.8, 0] },
-  side: { pos: [22.0, 3.0, 0], target: [0, 2.1, 0] },
+  'three-quarter': { pos: [14.5, 6.4, -13.5], target: [0, 2.2, 0] },
+  front: { pos: [0, 3.2, -21.0], target: [0, 2.4, 0] },
+  top: { pos: [0, 31.0, -0.01], target: [0, 2.2, 0] },
+  side: { pos: [22.0, 2.6, 0], target: [0, 2.0, 0] },
   // Left-aft 3/4 view framing the jet & full afterburner plume/shock diamonds clear of the left Engines panel
-  rear: { pos: [-10.5, 4.4, 19.5], target: [-0.8, 2.0, 5.2] },
+  rear: { pos: [-10.5, 4.8, 19.5], target: [-0.8, 2.4, 5.2] },
   // Seat-level pilot eye camera (forward of ACES II headrest) with wide 52° FOV framing all 6 Code One LCDs + HUD
-  cockpit: { pos: [0, 2.82, fsToZ(5.10)], target: [0, 2.51, fsToZ(3.96)] },
+  cockpit: { pos: [0, 2.82 + LIFT_Y, fsToZ(5.10)], target: [0, 2.51 + LIFT_Y, fsToZ(3.96)] },
   // Below-belly forward-starboard exterior camera framing the open main & side weapons bays unobstructed
-  bays: { pos: [6.4, 0.85, -6.2], target: [0.0, 0.95, -0.4] },
-  'thermal-cutaway': { pos: [-5.8, 3.2, 13.5], target: [0, 0.9, 8.8] },
+  bays: { pos: [6.4, 0.85 + LIFT_Y, -6.2], target: [0.0, 0.95 + LIFT_Y, -0.4] },
+  'thermal-cutaway': { pos: [-5.8, 3.2 + LIFT_Y, 13.5], target: [0, 0.9 + LIFT_Y, 8.8] },
 };
 
 function HangarStructure({ shadows }: { readonly shadows: boolean }) {

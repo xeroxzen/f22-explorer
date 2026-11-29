@@ -42,14 +42,20 @@ const MATERIAL_PALETTE: Record<
 };
 
 /**
- * Compute physical hinge pivot & target Euler [rx, ry, rz] for Phase 3 articulating parts.
+ * Compute physical hinge pivot, target Euler [rx, ry, rz], and optional oleo translation offset
+ * for articulating parts. Landing-gear pivots & deploy angles are derived from the GLB meshes
+ * (which are authored stowed inside the wheel wells) via scripts/blender/split_f22_mesh.py.
  */
 function getArticulationTarget(partId: string): {
   pivot: [number, number, number];
   rot: [number, number, number];
+  posOffset?: [number, number, number];
 } | null {
   const s = useExplorerStore.getState();
   if (s.explodeFactor > 0.05) return null;
+
+  const nosePivot = R.F22_NOSE_GEAR_PIVOT_M.value;
+  const mainPivot = R.F22_MAIN_GEAR_PIVOT_M.value;
 
   switch (partId) {
     case 'canopy':
@@ -59,18 +65,20 @@ function getArticulationTarget(partId: string): {
       };
     case 'nose-landing-gear':
       return {
-        pivot: [0, 1.20, fsToZ(4.30)],
-        rot: [s.gearDeployed ? 0 : -88 * DEG, 0, 0],
+        pivot: [nosePivot[0], nosePivot[1], nosePivot[2]],
+        rot: [s.gearDeployed ? R.F22_NOSE_GEAR_DEPLOY_DEG.value * DEG : 0, 0, 0],
       };
     case 'main-landing-gear-left':
       return {
-        pivot: [-1.615, 1.18, fsToZ(11.20)],
-        rot: [0, 0, s.gearDeployed ? 0 : 88 * DEG],
+        pivot: [-mainPivot[0], mainPivot[1], mainPivot[2]],
+        rot: [0, 0, s.gearDeployed ? R.F22_MAIN_GEAR_DEPLOY_DEG.value * DEG : 0],
+        posOffset: [0, s.gearDeployed ? R.F22_MAIN_GEAR_OLEO_EXT_M.value : 0, 0],
       };
     case 'main-landing-gear-right':
       return {
-        pivot: [1.615, 1.18, fsToZ(11.20)],
-        rot: [0, 0, s.gearDeployed ? 0 : -88 * DEG],
+        pivot: [mainPivot[0], mainPivot[1], mainPivot[2]],
+        rot: [0, 0, s.gearDeployed ? -R.F22_MAIN_GEAR_DEPLOY_DEG.value * DEG : 0],
+        posOffset: [0, s.gearDeployed ? R.F22_MAIN_GEAR_OLEO_EXT_M.value : 0, 0],
       };
     case 'lef-left':
     case 'lef-right':
@@ -184,6 +192,7 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
   const cameraPreset = useExplorerStore((s) => s.cameraPreset);
   const mainBayOpen = useExplorerStore((s) => s.mainBayOpen);
   const sideBaysOpen = useExplorerStore((s) => s.sideBaysOpen);
+  const gearDeployed = useExplorerStore((s) => s.gearDeployed);
   const clipAxis = useExplorerStore((s) => s.clipAxis);
   const hiddenPartIds = useExplorerStore((s) => s.hiddenPartIds);
   const isolatedPartId = useExplorerStore((s) => s.isolatedPartId);
@@ -210,12 +219,13 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
       part.id === 'cockpit-tub' ||
       part.id === 'canopy');
 
-  // Hide static closed door / generic ordnance cylinder when detailed open-bay stores take over
+  // Hide static closed door / generic ordnance cylinder when open-bay or open-gear-door assemblies take over
   const replacedByAnimatedBay =
     explodeFactor <= 0.05 &&
     ((part.id === 'main-bay-doors' && mainBayOpen) ||
       (part.id === 'side-bay-doors' && sideBaysOpen) ||
-      (part.id === 'internal-ordnance-display' && mainBayOpen));
+      (part.id === 'internal-ordnance-display' && mainBayOpen) ||
+      ((part.id === 'nose-gear-doors' || part.id === 'main-gear-doors') && gearDeployed));
 
   const isHidden =
     internalOnlyHiddenWhenAssembled ||
@@ -271,6 +281,12 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
       p.rotation.y += (ry - p.rotation.y) * alpha;
       p.rotation.z += (rz - p.rotation.z) * alpha;
 
+      const basePivot = art ? art.pivot : [0, 0, 0];
+      const off = art?.posOffset ?? [0, 0, 0];
+      p.position.x += (basePivot[0] + off[0] - p.position.x) * alpha;
+      p.position.y += (basePivot[1] + off[1] - p.position.y) * alpha;
+      p.position.z += (basePivot[2] + off[2] - p.position.z) * alpha;
+
       // Expand 2D nozzle exit area with AB / power setting
       if (part.id === 'nozzle-2d-left' || part.id === 'nozzle-2d-right') {
         const es = useExplorerStore.getState().engineSim;
@@ -283,6 +299,17 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
       }
     }
   });
+
+  // Snap initial articulation pose on mount so Gear Down starts resting cleanly on y = 0 at frame 1
+  useEffect(() => {
+    const p = pivotRef.current;
+    if (!p) return;
+    const art = getArticulationTarget(part.id);
+    if (!art) return;
+    const off = art.posOffset ?? [0, 0, 0];
+    p.position.set(art.pivot[0] + off[0], art.pivot[1] + off[1], art.pivot[2] + off[2]);
+    p.rotation.set(art.rot[0], art.rot[1], art.rot[2]);
+  }, [part.id]);
 
   useEffect(() => {
     registerDebugHitbox(part.id, explodeGroupRef.current, explodeGroupRef.current);
@@ -443,6 +470,123 @@ function F22PartNode({ part, gltfGeometry, clippingPlanes, isPhone }: PartNodePr
   );
 }
 
+/**
+ * Supporting landing-gear hardware:
+ * - Gear Down: titanium main-gear oleo cylinders bridging GLB trunnions to deployed wheel forks,
+ *   plus twin hinged open nose & main gear bay doors.
+ * - Gear Up on ground (non-Airflow mode): 3-point hydraulic maintenance jacks supporting the jet.
+ */
+function LandingGearSupportDetails({
+  clippingPlanes,
+}: {
+  readonly clippingPlanes: readonly THREE.Plane[];
+}) {
+  const gearDeployed = useExplorerStore((s) => s.gearDeployed);
+  const explodeFactor = useExplorerStore((s) => s.explodeFactor);
+  const activeMode = useExplorerStore((s) => s.activeMode);
+
+  if (explodeFactor > 0.05) return null;
+
+  const liftY = R.F22_GROUND_LIFT_Y_M.value;
+  const mainPivot = R.F22_MAIN_GEAR_PIVOT_M.value;
+  const showJacks = !gearDeployed && activeMode !== 'airflow';
+
+  return (
+    <group name="landing-gear-support-details">
+      {gearDeployed && (
+        <>
+          {/* Main landing-gear titanium oleo struts bridging wheel-well trunnion to deployed axle fork */}
+          {([-1, 1] as const).map((side) => (
+            <group key={side} position={[side * (mainPivot[0] + 0.08), 0, mainPivot[2]]}>
+              <mesh position={[0, -0.14, 0]} castShadow>
+                <cylinderGeometry args={[0.055, 0.055, 1.15, 12]} />
+                <meshStandardMaterial
+                  color="#bfc7d1"
+                  metalness={0.82}
+                  roughness={0.26}
+                  clippingPlanes={clippingPlanes as THREE.Plane[]}
+                />
+              </mesh>
+              <mesh position={[0, -0.62, 0]} castShadow>
+                <cylinderGeometry args={[0.04, 0.04, 0.56, 12]} />
+                <meshStandardMaterial
+                  color="#e2e8f0"
+                  metalness={0.94}
+                  roughness={0.12}
+                  clippingPlanes={clippingPlanes as THREE.Plane[]}
+                />
+              </mesh>
+              {/* Open hinged main gear bay door (stealth-grey exterior) */}
+              <mesh
+                position={[side * 0.62, -0.22, 0]}
+                rotation={[0, 0, side * 0.25]}
+                castShadow
+              >
+                <boxGeometry args={[0.04, 0.72, 1.38]} />
+                <meshStandardMaterial
+                  color="#383a3e"
+                  metalness={0.16}
+                  roughness={0.5}
+                  clippingPlanes={clippingPlanes as THREE.Plane[]}
+                />
+              </mesh>
+            </group>
+          ))}
+
+          {/* Open twin hinged nose gear bay doors (stealth-grey exterior) */}
+          {([-1, 1] as const).map((side) => (
+            <mesh
+              key={`nose-door-${side}`}
+              position={[side * 0.34, -0.18, -4.18]}
+              rotation={[0, 0, side * 0.14]}
+              castShadow
+            >
+              <boxGeometry args={[0.035, 0.52, 1.44]} />
+              <meshStandardMaterial
+                color="#383a3e"
+                metalness={0.16}
+                roughness={0.5}
+                clippingPlanes={clippingPlanes as THREE.Plane[]}
+              />
+            </mesh>
+          ))}
+        </>
+      )}
+
+      {/* Ground maintenance jacks when Gear Up indoors/apron (hidden in Airflow in-flight mode) */}
+      {showJacks && (
+        <group name="maintenance-jacks">
+          {(
+            [
+              [0, -4.1],
+              [-1.45, 2.43],
+              [1.45, 2.43],
+            ] as const
+          ).map(([jx, jz], idx) => (
+            <group key={idx} position={[jx, -liftY, jz]}>
+              {/* Tripod base ring */}
+              <mesh position={[0, 0.04, 0]} castShadow receiveShadow>
+                <cylinderGeometry args={[0.26, 0.34, 0.08, 12]} />
+                <meshStandardMaterial color="#d97706" metalness={0.35} roughness={0.5} />
+              </mesh>
+              {/* Hydraulic jack column */}
+              <mesh position={[0, liftY * 0.48, 0]} castShadow>
+                <cylinderGeometry args={[0.07, 0.09, liftY * 0.88, 12]} />
+                <meshStandardMaterial color="#f59e0b" metalness={0.35} roughness={0.45} />
+              </mesh>
+              {/* Upper steel jack ram contacting airframe jacking pad */}
+              <mesh position={[0, liftY - 0.08, 0]} castShadow>
+                <cylinderGeometry args={[0.045, 0.045, 0.24, 10]} />
+                <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      )}
+    </group>
+  );
+}
+
 function F22ModelInner({
   clippingPlanes,
   isPhone,
@@ -465,7 +609,7 @@ function F22ModelInner({
   }, [gltf.scene]);
 
   return (
-    <group name="f22-airframe">
+    <group name="f22-airframe" position={[0, R.F22_GROUND_LIFT_Y_M.value, 0]}>
       {F22_BUILT_PARTS.map((part) => (
         <F22PartNode
           key={part.id}
@@ -475,6 +619,7 @@ function F22ModelInner({
           isPhone={isPhone}
         />
       ))}
+      <LandingGearSupportDetails clippingPlanes={clippingPlanes} />
       <WeaponsBaysDetail clippingPlanes={clippingPlanes} />
       <ExhaustPlume clippingPlanes={clippingPlanes} />
       <AirflowOverlay />

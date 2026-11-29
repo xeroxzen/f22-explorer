@@ -356,6 +356,7 @@ def main():
         total_tris += sum(len(p.vertices) - 2 for p in joined.data.polygons)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    report_gear_pivots()
     bpy.ops.export_scene.gltf(
         filepath=args.output,
         export_format="GLB",
@@ -367,6 +368,26 @@ def main():
     )
     size_kb = os.path.getsize(args.output) / 1024.0
     print(f"EXPORTED {args.output}: {final_count} parts, {total_tris} tris, {size_kb:.1f} KB")
+
+
+def report_gear_pivots():
+    """Compute & print landing-gear strut attachment pivots and tyre bounds in glTF Y-up coords."""
+    for name in ("nose-landing-gear", "main-landing-gear-left", "main-landing-gear-right"):
+        obj = bpy.data.objects.get(name)
+        if not obj or obj.type != "MESH":
+            continue
+        mw = obj.matrix_world
+        pts = [(w.x, w.z, -w.y) for w in (mw @ v.co for v in obj.data.vertices)]
+        if not pts:
+            continue
+        min_x, max_x = min(p[0] for p in pts), max(p[0] for p in pts)
+        min_y, max_y = min(p[1] for p in pts), max(p[1] for p in pts)
+        min_z, max_z = min(p[2] for p in pts), max(p[2] for p in pts)
+        tris = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+        print(
+            f"GEAR_STATS {name}: tris={tris} "
+            f"X=[{min_x:.3f},{max_x:.3f}] Y=[{min_y:.3f},{max_y:.3f}] Z=[{min_z:.3f},{max_z:.3f}]"
+        )
 
 
 if __name__ == "__main__":

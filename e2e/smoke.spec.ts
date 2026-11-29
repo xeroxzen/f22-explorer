@@ -30,6 +30,59 @@ test.describe('v1.3 VLM Airflow Mode, Streamlines, Aileron Roll, Mach Cutoff & R
       dbg.setQualityTier(tier);
     }, defaultDesktopTier);
 
+    // 0. Landing-gear ground contact & visibility regression check (3/4 view + Side view)
+    await expect(page.getByTestId('gear-toggle-btn')).toHaveText(/Gear: Down ▸ Retract/);
+    const checkGearBounds = async () =>
+      page.evaluate(() => {
+        const dbg = (
+          window as unknown as {
+            __f22debug: {
+              getPartWorldBounds: (
+                id: string
+              ) => { minY: number; maxY: number; visible: boolean; inViewport: boolean } | null;
+            };
+          }
+        ).__f22debug;
+        return {
+          nose: dbg.getPartWorldBounds('nose-landing-gear'),
+          mainL: dbg.getPartWorldBounds('main-landing-gear-left'),
+          mainR: dbg.getPartWorldBounds('main-landing-gear-right'),
+          centerFuselage: dbg.getPartWorldBounds('center-fuselage'),
+          forwardFuselage: dbg.getPartWorldBounds('forward-fuselage'),
+          aftFuselage: dbg.getPartWorldBounds('aft-fuselage'),
+        };
+      });
+
+    // 3/4 view check
+    await page.waitForTimeout(350);
+    const gear34 = await checkGearBounds();
+    for (const g of [gear34.nose, gear34.mainL, gear34.mainR]) {
+      expect(g).not.toBeNull();
+      expect(g!.visible).toBe(true);
+      expect(g!.inViewport).toBe(true);
+      expect(Math.abs(g!.minY)).toBeLessThanOrEqual(0.05);
+    }
+    for (const f of [gear34.centerFuselage, gear34.forwardFuselage, gear34.aftFuselage]) {
+      expect(f).not.toBeNull();
+      expect(f!.minY).toBeGreaterThan(0.8);
+    }
+
+    // Side view check + screenshot
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __f22debug: { setCameraPreset: (p: string) => void } })
+        .__f22debug;
+      dbg.setCameraPreset('side');
+    });
+    await page.waitForTimeout(700);
+    const gearSide = await checkGearBounds();
+    for (const g of [gearSide.nose, gearSide.mainL, gearSide.mainR]) {
+      expect(g).not.toBeNull();
+      expect(g!.visible).toBe(true);
+      expect(g!.inViewport).toBe(true);
+      expect(Math.abs(g!.minY)).toBeLessThanOrEqual(0.05);
+    }
+    await savePhaseScreenshot(page, 'docs/screenshots/v1.3/desktop-side-gear-down.png');
+
     // 1. Open Airflow mode: verify Model Limits panel, live VLM coefficients & 2D charts
     await expect(page.getByTestId('mode-airflow')).toBeVisible();
     await page.getByTestId('mode-airflow').click();

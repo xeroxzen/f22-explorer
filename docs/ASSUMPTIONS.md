@@ -16,7 +16,7 @@ Classified specifications (such as exact RCS, avionics internals, and detailed e
 
 ## Constants Registry (Single Source of Truth)
 
-Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (129 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
+Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURISTIC` constant in `src/sim/` (137 entries) is defined in `src/sim/config/registry.ts` and rendered here automatically.
 
 ### Physical & Atmosphere
 
@@ -158,6 +158,14 @@ Every `SOURCED`, `APPROXIMATE`, `CALIBRATED`, `EMPIRICAL`, `ASSUMED`, and `HEURI
 | `VLM_FLAPERON_CHORD_START` | `0.72` | `APPROXIMATE` | — | `v1.3-airflow` | Approximate trailing-edge hinge chord fraction for flaperon and aileron panels |
 | `VLM_AILERON_SPAN_START` | `0.52` | `APPROXIMATE` | — | `v1.3-airflow` | Approximate outboard span fraction dividing inboard flaperon from outboard aileron |
 | `VLM_RUDDER_CHORD_START` | `0.68` | `APPROXIMATE` | — | `v1.3-airflow` | Approximate vertical-tail hinge chord fraction for rudder panels |
+| `F22_GROUND_LIFT_Y_M` | `1.188 m` | `APPROXIMATE` | — | `v1.3.3` | Airframe vertical offset raising GLB fuselage belly (stowed minY=0) so deployed landing-gear tyre bottoms contact y=0.00 m (±0.02 m) with 1.19 m belly ground clearance |
+| `F22_NOSE_GEAR_PIVOT_M` | `[0, 0.27, -3.46] m` | `APPROXIMATE` | — | `v1.3.3` | Nose landing-gear top strut attachment pivot [x, y, z] in GLB frame computed from nose-landing-gear aft trunnion vertices in split_f22_mesh.py |
+| `F22_NOSE_GEAR_DEPLOY_DEG` | `-96.9 deg` | `APPROXIMATE` | — | `v1.3.3` | Rotation about +X from stowed horizontal GLB nose-landing-gear pose to dead-vertical deployed strut |
+| `F22_MAIN_GEAR_PIVOT_M` | `[1.1, 0.42, 2.43] m` | `APPROXIMATE` | — | `v1.3.3` | Starboard main landing-gear trunnion pivot [|x|, y, z] in GLB frame computed from main-landing-gear-left/right vertices in split_f22_mesh.py (mirrored in X for port) |
+| `F22_MAIN_GEAR_DEPLOY_DEG` | `120.8 deg` | `APPROXIMATE` | — | `v1.3.3` | Rotation about +Z (port; negated for starboard) from stowed tilted GLB main-landing-gear pose to dead-vertical tyre and strut |
+| `F22_MAIN_GEAR_OLEO_EXT_M` | `-0.742 m` | `APPROXIMATE` | — | `v1.3.3` | Vertical main-gear oleo strut extension when deployed so main tyre bottoms match nose tyre at y=0.00 m (retracted to 0 inside GLB wheel well) |
+| `F22_NOSE_TYRE_DIAMETER_M` | `0.51 m` | `APPROXIMATE` | — | `v1.3.3` | Nose landing-gear tyre outer diameter measured from GLB nose-landing-gear wheel island (sanity range 0.5-1.2 m) |
+| `F22_MAIN_TYRE_DIAMETER_M` | `0.64 m` | `APPROXIMATE` | — | `v1.3.3` | Main landing-gear tyre outer diameter measured from GLB main-landing-gear wheel island (sanity range 0.5-1.2 m) |
 
 ### Weapons Bays & Cockpit
 
